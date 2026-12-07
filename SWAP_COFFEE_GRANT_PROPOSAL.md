@@ -35,6 +35,10 @@ Rather than proposing slideware, **Milestone 1 is already shipped, tested in CI,
   - Published on the **Official MCP Registry** (`io.github.xgbtxy/ton-omniston-ai-guard`) via GitHub OIDC (`publish-mcp.yml`) and indexed on **Glama**.
 - **Live Interactive Browser Terminal (`docs/index.html`)**:
   - Hosted at `https://xgbtxy.github.io/ton-omniston-ai-guard/` with a dedicated **Cross-Aggregator Guard (`STON.fi` vs `swap.coffee`)** tab supporting one-click live browser quotes plus deterministic adversarial fixtures (`ALLOW`, `5.4% Spread Divergence BLOCK`, `3-Hop Split CAUTION`, `Unverified Mintable BLOCK`).
+- **Proven Upstream Engineering Contributions to `swapcoffee`**:
+  - [`swapcoffee/openclaw-ton-skill#28`](https://github.com/swapcoffee/openclaw-ton-skill/pull/28) — fixed live HTTP 400 caused by comma-joining repeated `--verification` query params on `tokens.swap.coffee/api/v3/jettons` (`71/71` pytest PASS).
+  - [`swapcoffee/sdk#2`](https://github.com/swapcoffee/sdk/pull/2) — fixed `UnhandledPromiseRejection` and forever-hanging Promise in `waitForRouteResults` (`src/transactions.ts`) when a subsequent `getRouteResult` poll throws.
+  - [`swapcoffee/documentation#13`](https://github.com/swapcoffee/documentation/pull/13) — repaired broken audit, staking, and MCP `tokens-api` documentation links.
 
 ---
 
@@ -49,7 +53,7 @@ Rather than proposing slideware, **Milestone 1 is already shipped, tested in CI,
 
 ### Milestone 2 — Live Telegram Mini App Pre-Signature Guard Widget ($2,500 in TON/USDT · 3 Weeks)
 - Build and open-source an embeddable **Telegram Mini App (TMA) + TonConnect Pre-Signature Guard Widget** (`packages/tma-guard-widget`) tailored for `swap.coffee` integrators.
-- Intercept swap routes from `@swapcoffee/sdk` (`RoutingApi.buildRoute` & transaction builder payloads) before `tonConnectUI.sendTransaction(...)`, rendering a compact mobile sheet with:
+- Intercept swap routes from `@swap-coffee/sdk` (`RoutingApi.buildRoute` & transaction builder payloads) before `tonConnectUI.sendTransaction(...)`, rendering a compact mobile sheet with:
   - Visual multi-hop / split-leg breakdown (`stonfi_v2`, `dedust`, etc.) and `recommended_gas` verification.
   - Live `tokens.swap.coffee` `trust_score`, `lp_locked_percent`, and `mintable` authority badges.
   - Hard `BLOCK` lock and explicit human-confirmation slider on `CAUTION` verdicts, with exportable SHA-256 audit receipts.

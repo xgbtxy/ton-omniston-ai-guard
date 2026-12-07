@@ -77,3 +77,7 @@ npm run check     # Run node --check across all modules
 npm test          # Run all 22 unit + MCP stdio end-to-end tests
 npm run mcp       # Start stdio MCP server
 ```
+## Related Live AI Cost & x402 Tools
+
+- **TokenRadar** — Free 12-model LLM cost calculator & 3s BSC self-service audit: https://xgbtxy.github.io/tokenradar/
+- **cf-x402-mcp** — Pay-per-call ($0.01 Base USDC) live x402 MCP endpoint: https://cf-x402-mcp.yan8925298.workers.dev/.well-known/x402

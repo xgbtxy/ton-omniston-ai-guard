@@ -32,34 +32,58 @@ function round(v, d = 2) {
   return Math.round(v * f) / f;
 }
 
-async function fetchJson(url, timeoutMs = 25000) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} for ${url}`);
+async function fetchJson(url, timeoutMs = 25000, { retries = 3, baseDelayMs = 1500, headers = {} } = {}) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...headers },
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+      const retryable = res.status === 429 || res.status >= 500;
+      lastErr = new Error(`HTTP ${res.status} for ${url}`);
+      if (!retryable || attempt === retries) {
+        throw lastErr;
+      }
+      const retryAfterSec = Number(res.headers.get('retry-after'));
+      const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(15000, retryAfterSec * 1000)
+        : baseDelayMs * (attempt + 1) + Math.floor(Math.random() * 250);
+      await sleep(waitMs);
+    } catch (err) {
+      lastErr = err;
+      if (attempt === retries) throw lastErr;
+      await sleep(baseDelayMs * (attempt + 1));
+    } finally {
+      clearTimeout(timer);
     }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr || new Error(`Failed to fetch ${url}`);
 }
 
 async function fetchJettonOnchainAudit(address) {
+  const tonapiHeaders = process.env.TONAPI_KEY
+    ? { Authorization: `Bearer ${process.env.TONAPI_KEY}` }
+    : {};
   // Primary: TonAPI v2 (includes verification, holders_count, mintable, admin)
   try {
-    const data = await fetchJson(`https://tonapi.io/v2/jettons/${encodeURIComponent(address)}`, 12000);
+    const data = await fetchJson(
+      `https://tonapi.io/v2/jettons/${encodeURIComponent(address)}`,
+      12000,
+      { retries: 3, baseDelayMs: 1600, headers: tonapiHeaders },
+    );
     return {
       source: 'tonapi',
-      mintable: Boolean(data.mintable),
+      mintable: typeof data.mintable === 'boolean' ? data.mintable : null,
       admin_address: data.admin?.address || null,
       admin_is_scam: Boolean(data.admin?.is_scam),
       verification: data.verification || 'none',
-      holders_count: toNum(data.holders_count, null),
+      holders_count: data.holders_count !== undefined && data.holders_count !== null ? toNum(data.holders_count, null) : null,
       total_supply: data.total_supply || null,
     };
   } catch {
@@ -68,12 +92,13 @@ async function fetchJettonOnchainAudit(address) {
       const tc = await fetchJson(
         `https://toncenter.com/api/v3/jetton/masters?address=${encodeURIComponent(address)}&limit=1`,
         12000,
+        { retries: 2, baseDelayMs: 1600 },
       );
       const item = tc?.jetton_masters?.[0];
       if (item) {
         return {
           source: 'toncenter',
-          mintable: Boolean(item.mintable),
+          mintable: typeof item.mintable === 'boolean' ? item.mintable : null,
           admin_address: item.admin_address || null,
           admin_is_scam: false,
           verification: 'unknown',
@@ -159,27 +184,29 @@ export async function buildSnapshot() {
   const onchainMap = new Map();
   const nonNative = selectedAddresses.filter((a) => a !== NATIVE_TON_ADDRESS);
 
-  const BATCH_SIZE = 4;
+  // Pace sequentially (~1 req/1.15s) to stay strictly under unauthenticated TonAPI v2 1 req/s rate limits
+  const BATCH_SIZE = 1;
+  const PACING_MS = process.env.TONAPI_KEY ? 250 : 1150;
   for (let i = 0; i < nonNative.length; i += BATCH_SIZE) {
     const batch = nonNative.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(batch.map((addr) => fetchJettonOnchainAudit(addr)));
     batch.forEach((addr, idx) => onchainMap.set(addr, results[idx]));
-    if (i + BATCH_SIZE < nonNative.length) await sleep(350);
+    if (i + BATCH_SIZE < nonNative.length) await sleep(PACING_MS);
   }
 
   const jettons = selectedAddresses.map((addr) => {
     const raw = assetByAddr.get(addr);
+    const isNative = addr === NATIVE_TON_ADDRESS;
     const chain = onchainMap.get(addr) || {
-      source: addr === NATIVE_TON_ADDRESS ? 'native' : 'stonfi-only',
-      mintable: false,
+      source: isNative ? 'native' : 'stonfi-only',
+      mintable: isNative ? false : null,
       admin_address: null,
       admin_is_scam: false,
-      verification: addr === NATIVE_TON_ADDRESS ? 'whitelist' : 'unknown',
+      verification: isNative ? 'whitelist' : 'unknown',
       holders_count: null,
       total_supply: null,
     };
 
-    const isNative = addr === NATIVE_TON_ADDRESS;
     const symbol = isNative ? 'TON' : (raw.symbol || 'UNKNOWN');
     const displayName = isNative ? 'Toncoin' : (raw.display_name || symbol);
 
@@ -253,6 +280,7 @@ export async function buildSnapshot() {
 
   const onchainVerifiedCount = jettons.filter((j) => j.audit_source === 'tonapi' || j.audit_source === 'toncenter' || j.audit_source === 'native').length;
   const mintableCount = jettons.filter((j) => j.mintable === true).length;
+  const unknownMintableCount = jettons.filter((j) => j.mintable === null || j.mintable === undefined).length;
   const safeJettons = jettons.filter((j) => j.verdict === 'SAFE').length;
   const warnJettons = jettons.filter((j) => j.verdict === 'WARN').length;
   const blockJettons = jettons.filter((j) => j.verdict === 'BLOCK').length;
@@ -283,6 +311,7 @@ export async function buildSnapshot() {
       auditedJettons: jettons.length,
       onchainVerifiedJettons: onchainVerifiedCount,
       mintableJettons: mintableCount,
+      unknownMintableJettons: unknownMintableCount,
       safeJettons,
       warnJettons,
       blockJettons,

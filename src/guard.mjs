@@ -5,10 +5,12 @@ export const NATIVE_TON_ADDRESS = 'EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 // Canonical institutional issuers on TON where mintable=true is expected by design
 // (e.g., Tether USDt, liquid staking tokens, institutional stablecoins).
 export const CANONICAL_MINTABLE_ALLOWLIST = new Set([
-  'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs', // USDt (Tether)
-  'EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav', // tsTON (Tonstakers)
-  'EQDNhy-nxYFgUqzfUzImBEP67JqsyMIcyk2S5_RwNNEYku0k', // stTON (Bemo)
-  'EQAIb6Kmdfd5yc0r0fA1r1wK1h0T_t-i7-K0Z5d-3-yA02-S', // USDe (Ethena)
+  'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs', // USDt (Tether USD)
+  'EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav', // tsTON (Tonstakers TON)
+  'EQDNhy-nxYFgUqzfUzImBEP67JqsyMIcyk2S5_RwNNEYku0k', // stGRAM (Bemo liquid staking)
+  'EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f', // USDe (Ethena)
+  'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr', // tsUSDe (Ethena staked USDe)
+  'EQA1R_LuQCLHlMgOo1S4G7Y7W1cd0FrAkbA10Zq7rddKxi9k', // XAUt0 (Tether Gold)
 ]);
 
 export const DEFAULT_POLICY = Object.freeze({
@@ -96,6 +98,11 @@ export function auditJetton(asset, policyOverrides = {}) {
       address: NATIVE_TON_ADDRESS,
       symbol: symbol || 'TON',
       displayName: asset.display_name || asset.displayName || 'Toncoin',
+      verification: 'whitelist',
+      mintable: false,
+      hasActiveAdmin: false,
+      holdersCount: null,
+      priceDivergenceBps: 0,
       riskScore: 0,
       riskTier: 'LOW',
       verdict: 'SAFE',
@@ -113,7 +120,8 @@ export function auditJetton(asset, policyOverrides = {}) {
   const taxable = Boolean(asset.taxable);
   const community = Boolean(asset.community);
   const verification = asset.verification || (asset.community ? 'none' : 'unknown');
-  const mintable = asset.mintable === true;
+  const mintableUnknown = asset.mintable === null || asset.mintable === undefined;
+  const mintable = mintableUnknown ? null : asset.mintable === true;
   const adminAddress = asset.admin_address || asset.admin?.address || null;
   const NULL_TON_ADMINS = new Set([
     NATIVE_TON_ADDRESS,
@@ -157,7 +165,10 @@ export function auditJetton(asset, policyOverrides = {}) {
     flags.push('TAXABLE_TRANSFER');
   }
 
-  if (mintable && hasActiveAdmin) {
+  if (mintableUnknown) {
+    score += 15;
+    flags.push('UNKNOWN_MINT_AUTHORITY');
+  } else if (mintable && hasActiveAdmin) {
     if (isCanonicalMintable && verification === 'whitelist') {
       score += 8;
       flags.push('CANONICAL_MINTABLE_ISSUER');
@@ -176,9 +187,12 @@ export function auditJetton(asset, policyOverrides = {}) {
     flags.push('MINTABLE_FLAG_TRUE');
   }
 
-  if (verification === 'none' || community) {
+  if (verification === 'none' || (community && verification !== 'whitelist')) {
     score += 18;
     flags.push('UNVERIFIED_COMMUNITY_TOKEN');
+  } else if (community && !isCanonicalMintable) {
+    score += 6;
+    flags.push('COMMUNITY_LISTED');
   }
 
   if (invalidHolders) {
@@ -342,8 +356,8 @@ export function analyzePoolDepth(pool, tradeUsd = 10000, policyOverrides = {}) {
 
 function normalizeAssetAddress(field) {
   if (!field) return '';
-  if (typeof field === 'string') return field;
-  if (typeof field === 'object' && field.address) return String(field.address);
+  if (typeof field === 'string') return field.trim();
+  if (typeof field === 'object' && field.address) return String(field.address).trim();
   return '';
 }
 
@@ -356,13 +370,15 @@ function unitsToHuman(units, decimals = 9) {
 /**
  * Evaluate an @ston-fi/omniston-sdk RFQ Quote object against pre-signature risk guardrails.
  *
- * Compatible with Omniston SDK Quote fields:
+ * Compatible with Omniston SDK v1beta8 & legacy Quote fields:
  * {
  *   quoteId, resolverId, resolverName,
  *   bidAssetAddress: { blockchain, address } | string,
  *   askAssetAddress: { blockchain, address } | string,
  *   bidUnits, askUnits,
- *   protocolFeeUnits, referrerFeeUnits,
+ *   protocolFeeUnits, protocolFeeAsset,
+ *   integratorFeeUnits, integratorFeeAsset, integratorFeePips, integratorAddress,
+ *   referrerFeeUnits, referrerFeeAsset, // legacy aliases
  *   quoteTimestamp, tradeStartDeadline,
  *   slippageBps (optional, or params.slippageBps)
  * }
@@ -403,9 +419,15 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
   const expectedAskUsd = askHuman > 0 && askPriceUsd > 0 ? askHuman * askPriceUsd : 0;
 
   // Route spread bps: how much worse the quote is vs reference mid-price (>0 means worse for trader)
-  let routeSpreadBps = 0;
-  if (quote?.routeSpreadBps !== undefined) {
-    routeSpreadBps = round(toNum(quote.routeSpreadBps, 0), 1);
+  const hasExplicitSpread =
+    quote?.routeSpreadBps !== undefined &&
+    quote?.routeSpreadBps !== null &&
+    quote?.routeSpreadBps !== '' &&
+    Number.isFinite(Number(quote.routeSpreadBps));
+  const canVerifySpread = hasExplicitSpread || (tradeUsd > 0 && expectedAskUsd > 0);
+  let routeSpreadBps = null;
+  if (hasExplicitSpread) {
+    routeSpreadBps = round(Number(quote.routeSpreadBps), 1);
   } else if (tradeUsd > 0 && expectedAskUsd > 0) {
     routeSpreadBps = round(((tradeUsd - expectedAskUsd) / tradeUsd) * 10000, 1);
   }
@@ -415,19 +437,73 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
     1,
   );
 
-  // Protocol + referrer fee bps (estimated relative to askUnits if denominated in askAsset, else bidUnits)
-  let totalFeeBps = 0;
-  const askUnitsNum = toNum(quote?.askUnits, 0);
-  const bidUnitsNum = toNum(quote?.bidUnits, 0);
-  const protoFee = toNum(quote?.protocolFeeUnits, 0);
-  const refFee = toNum(quote?.referrerFeeUnits, 0);
-  if (protoFee + refFee > 0) {
-    const denom = askUnitsNum > 0 ? askUnitsNum : bidUnitsNum;
-    if (denom > 0) totalFeeBps = round(((protoFee + refFee) / denom) * 10000, 1);
-  }
+  // Protocol + integrator/referrer fee bps (Omniston v1beta8 integratorFeeUnits / integratorFeePips + legacy referrerFeeUnits)
+  // Denominates each fee against its matching quote leg to prevent cross-decimal inversion.
+  const askUnitsNum = Math.max(0, toNum(quote?.askUnits, 0));
+  const bidUnitsNum = Math.max(0, toNum(quote?.bidUnits, 0));
+  const protoFeeUnits = Math.max(0, toNum(quote?.protocolFeeUnits ?? quote?.protocol_fee_units, 0));
+  const intFeeUnits = Math.max(
+    0,
+    toNum(
+      quote?.integratorFeeUnits ??
+        quote?.integrator_fee_units ??
+        quote?.referrerFeeUnits ??
+        quote?.referrer_fee_units,
+      0,
+    ),
+  );
+  const intFeePips = Math.max(
+    0,
+    toNum(
+      quote?.integratorFeePips ??
+        quote?.integrator_fee_pips ??
+        quote?.settlementParams?.integratorFeePips ??
+        quote?.settlement_params?.integrator_fee_pips ??
+        quote?.params?.integratorFeePips,
+      0,
+    ),
+  );
+  const protoAssetAddr = normalizeAssetAddress(quote?.protocolFeeAsset ?? quote?.protocol_fee_asset);
+  const intAssetAddr = normalizeAssetAddress(
+    quote?.integratorFeeAsset ??
+      quote?.integrator_fee_asset ??
+      quote?.referrerFeeAsset ??
+      quote?.referrer_fee_asset,
+  );
 
-  const bidAudit = bidAsset ? auditJetton(bidAsset, policy) : null;
-  const askAudit = askAsset ? auditJetton(askAsset, policy) : null;
+  let unverifiedFeeDenom = false;
+  const feeRatio = (units, feeAddr) => {
+    if (units <= 0) return 0;
+    if (feeAddr && feeAddr === bidAddress) {
+      if (bidUnitsNum > 0) return units / bidUnitsNum;
+      unverifiedFeeDenom = true;
+      return 0;
+    }
+    if (!feeAddr || feeAddr === askAddress) {
+      const denom = askUnitsNum > 0 ? askUnitsNum : bidUnitsNum;
+      if (denom > 0) return units / denom;
+      unverifiedFeeDenom = true;
+      return 0;
+    }
+    unverifiedFeeDenom = true;
+    return 0;
+  };
+
+  const protoFeeBps = feeRatio(protoFeeUnits, protoAssetAddr) * 10000;
+  const intFeeBpsFromUnits = feeRatio(intFeeUnits, intAssetAddr) * 10000;
+  const intFeeBpsFromPips = intFeePips / 100; // Omniston v1beta8: 1 pip = 0.0001% = 0.01 bps
+  const intFeeBps = intFeeUnits > 0 ? intFeeBpsFromUnits : (intFeePips > 0 ? intFeeBpsFromPips : 0);
+  const totalFeeBps = round(protoFeeBps + intFeeBps, 1);
+
+  const effectiveBidAsset = bidAsset || (bidAddress === NATIVE_TON_ADDRESS
+    ? { contract_address: NATIVE_TON_ADDRESS, symbol: 'TON', kind: 'Ton' }
+    : null);
+  const effectiveAskAsset = askAsset || (askAddress === NATIVE_TON_ADDRESS
+    ? { contract_address: NATIVE_TON_ADDRESS, symbol: 'TON', kind: 'Ton' }
+    : null);
+
+  const bidAudit = effectiveBidAsset ? auditJetton(effectiveBidAsset, policy) : null;
+  const askAudit = effectiveAskAsset ? auditJetton(effectiveAskAsset, policy) : null;
   const poolAudit = pool ? analyzePoolDepth(pool, tradeUsd, policy) : null;
 
   const checks = [];
@@ -456,8 +532,16 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
     addCheck('SLIPPAGE_CAP', 'SAFE', slippageBps, `<= ${policy.maxSlippageBps} bps`, `Slippage ${slippageBps} bps within policy`);
   }
 
-  // 3. Route spread vs reference mid-price
-  if (routeSpreadBps > policy.blockRouteSpreadBps) {
+  // 3. Route spread vs reference mid-price (fail-closed when prices are unavailable)
+  if (!canVerifySpread) {
+    addCheck(
+      'ROUTE_SPREAD',
+      'WARN',
+      null,
+      'reference USD price required',
+      'Cannot verify mid-price route spread without both bid and ask reference USD prices',
+    );
+  } else if (routeSpreadBps > policy.blockRouteSpreadBps) {
     addCheck('ROUTE_SPREAD', 'BLOCK', routeSpreadBps, `<= ${policy.blockRouteSpreadBps} bps`, `Quoted route spread (${routeSpreadBps} bps worse than mid) exceeds block limit (${policy.blockRouteSpreadBps} bps)`);
   } else if (routeSpreadBps > policy.warnRouteSpreadBps) {
     addCheck('ROUTE_SPREAD', 'WARN', routeSpreadBps, `<= ${policy.warnRouteSpreadBps} bps`, `Quoted route spread (${routeSpreadBps} bps worse than mid) exceeds warn threshold (${policy.warnRouteSpreadBps} bps)`);
@@ -481,16 +565,18 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
     }
   }
 
-  // 5. Combined protocol + referrer fee
+  // 5. Combined protocol + integrator/referrer fee
   if (totalFeeBps > policy.blockTotalFeeBps) {
-    addCheck('FEE_BURDEN', 'BLOCK', totalFeeBps, `<= ${policy.blockTotalFeeBps} bps`, `Combined protocol+referrer fee (${totalFeeBps} bps) exceeds hard cap`);
+    addCheck('FEE_BURDEN', 'BLOCK', totalFeeBps, `<= ${policy.blockTotalFeeBps} bps`, `Combined protocol+integrator fee (${totalFeeBps} bps) exceeds hard cap (${policy.blockTotalFeeBps} bps)`);
+  } else if (unverifiedFeeDenom) {
+    addCheck('FEE_BURDEN', 'WARN', totalFeeBps, 'fee asset must match bid or ask leg', 'Fee asset does not match bid/ask asset or quote units missing; fee burden unverified');
   } else if (totalFeeBps > policy.maxTotalFeeBps) {
-    addCheck('FEE_BURDEN', 'WARN', totalFeeBps, `<= ${policy.maxTotalFeeBps} bps`, `Combined protocol+referrer fee (${totalFeeBps} bps) is elevated`);
+    addCheck('FEE_BURDEN', 'WARN', totalFeeBps, `<= ${policy.maxTotalFeeBps} bps`, `Combined protocol+integrator fee (${totalFeeBps} bps) is elevated`);
   } else {
     addCheck('FEE_BURDEN', 'SAFE', totalFeeBps, `<= ${policy.maxTotalFeeBps} bps`, `Fee burden ${totalFeeBps} bps within policy`);
   }
 
-  // 6. Bid & Ask Jetton audits
+  // 6. Bid & Ask Jetton audits (fail-closed for unknown/off-snapshot Jettons)
   if (bidAudit) {
     addCheck(
       'BID_JETTON_RISK',
@@ -498,6 +584,14 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
       bidAudit.riskScore,
       '< 25 SAFE / < 65 WARN',
       `Bid token ${bidAudit.symbol}: score ${bidAudit.riskScore}/100 (${bidAudit.flags.join(', ') || 'CLEAN'})`,
+    );
+  } else {
+    addCheck(
+      'BID_JETTON_RISK',
+      'BLOCK',
+      null,
+      'verified metadata',
+      `Bid asset ${bidAddress || 'unknown'} not in verified snapshot; run live on-chain lookup before signing`,
     );
   }
   if (askAudit) {
@@ -508,9 +602,17 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
       '< 25 SAFE / < 65 WARN',
       `Ask token ${askAudit.symbol}: score ${askAudit.riskScore}/100 (${askAudit.flags.join(', ') || 'CLEAN'})`,
     );
+  } else {
+    addCheck(
+      'ASK_JETTON_RISK',
+      'BLOCK',
+      null,
+      'verified metadata',
+      `Ask asset ${askAddress || 'unknown'} not in verified snapshot; run live on-chain lookup before signing`,
+    );
   }
 
-  // 7. Underlying STON.fi pool depth & AMM price impact
+  // 7. Underlying STON.fi pool depth & AMM price impact (fail-closed WARN when no direct pool)
   if (poolAudit) {
     addCheck(
       'POOL_DEPTH_IMPACT',
@@ -518,6 +620,14 @@ export function evaluateOmnistonQuote(quote, context = {}, policyOverrides = {})
       { tvlUsd: poolAudit.tvlUsd, estimatedImpactBps: poolAudit.estimatedImpactBps },
       `impact <= ${policy.warnPriceImpactBps} bps, TVL >= $${policy.minPoolTvlUsd}`,
       `Pool TVL $${poolAudit.tvlUsd}, est. impact ${poolAudit.estimatedImpactBps} bps (${poolAudit.flags.join(', ') || 'DEEP'})`,
+    );
+  } else {
+    addCheck(
+      'POOL_DEPTH_IMPACT',
+      'WARN',
+      null,
+      `direct pool TVL >= $${policy.minPoolTvlUsd}`,
+      'No direct STON.fi liquidity pool in snapshot; multi-hop or off-pool RFQ depth unverified',
     );
   }
 

@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_POLICY,
+  NATIVE_TON_ADDRESS,
   analyzePoolDepth,
   auditJetton,
   checkSwapRedlines,
@@ -11,6 +12,10 @@ import {
   findAssetInSnapshot,
   findPoolsForPair,
 } from '../src/guard.mjs';
+import {
+  DEFAULT_CROSS_POLICY,
+  compareTonAggregators,
+} from '../src/swapCoffeeGuard.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SNAPSHOT_PATH = resolve(__dirname, '..', 'docs', 'data', 'snapshot.json');
@@ -18,7 +23,7 @@ const SNAPSHOT_PATH = resolve(__dirname, '..', 'docs', 'data', 'snapshot.json');
 export const MAX_FRAME_BYTES = 2 * 1024 * 1024; // 2MB hard OOM cap
 const SERVER_INFO = {
   name: 'ton-omniston-ai-guard',
-  version: '1.0.0',
+  version: '1.1.0',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
@@ -32,6 +37,44 @@ function loadSnapshot() {
     return cachedSnapshot;
   } catch {
     return { generatedAt: null, dexStats: {}, summary: {}, jettons: [], pools: [] };
+  }
+}
+
+function isValidTonAddress(addr) {
+  const s = String(addr || '').trim();
+  return /^[A-Za-z0-9_-]{48}$/.test(s) || /^-?\d+:[0-9a-fA-F]{64}$/.test(s);
+}
+
+async function fetchTonApiJetton(address, timeoutMs = 5000) {
+  const clean = String(address || '').trim();
+  if (!isValidTonAddress(clean)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`https://tonapi.io/v2/jettons/${encodeURIComponent(clean)}`, {
+      headers: { 'User-Agent': 'ton-omniston-ai-guard/1.1.0', Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      contract_address: clean,
+      symbol: data.metadata?.symbol || 'UNKNOWN',
+      display_name: data.metadata?.name || 'Unknown Jetton',
+      decimals: Number.isFinite(Number(data.metadata?.decimals)) ? Number(data.metadata.decimals) : 9,
+      mintable: typeof data.mintable === 'boolean' ? data.mintable : null,
+      admin_address: data.admin?.address || null,
+      admin_is_scam: Boolean(data.admin?.is_scam),
+      verification: data.verification || 'none',
+      holders_count: data.holders_count !== undefined && data.holders_count !== null && Number.isFinite(Number(data.holders_count))
+        ? Number(data.holders_count)
+        : null,
+      audit_source: 'tonapi-live',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -63,17 +106,22 @@ export const TOOLS = [
   },
   {
     name: 'omniston_quote_guard',
-    description: 'Evaluate an @ston-fi/omniston-sdk RFQ Quote object against pre-signature guardrails (price impact, route spread, pool depth, Jetton redlines, slippage cap, expiry) and return deterministic SAFE/WARN/BLOCK + SHA-256 receipt.',
+    description: 'Evaluate an @ston-fi/omniston-sdk v1beta8/legacy RFQ Quote object against fail-closed pre-signature guardrails (price impact, route spread, pool depth, Jetton redlines, integrator/protocol fees, slippage cap, expiry) and return deterministic SAFE/WARN/BLOCK + SHA-256 receipt.',
     inputSchema: {
       type: 'object',
       properties: {
         quote: {
           type: 'object',
-          description: 'Omniston SDK Quote object (quoteId, resolverName, bidAssetAddress, askAssetAddress, bidUnits, askUnits, quoteTimestamp, tradeStartDeadline, slippageBps, etc.)',
+          description: 'Omniston SDK Quote object (quoteId, resolverName, bidAssetAddress, askAssetAddress, bidUnits, askUnits, protocolFeeUnits, integratorFeeUnits, integratorFeePips, quoteTimestamp, tradeStartDeadline, slippageBps, etc.)',
         },
         policy: {
           type: 'object',
           description: 'Optional risk policy threshold overrides (maxSlippageBps, hardBlockSlippageBps, warnPriceImpactBps, blockPriceImpactBps, minPoolTvlUsd, etc.)',
+        },
+        liveLookup: {
+          type: 'boolean',
+          description: 'If true (default), auto-query live TonAPI v2 when bidAsset or askAsset is outside local snapshot; fails closed (BLOCK) if unverified',
+          default: true,
         },
       },
       required: ['quote'],
@@ -95,9 +143,29 @@ export const TOOLS = [
       required: ['offerToken', 'askToken'],
     },
   },
+  {
+    name: 'compare_ton_aggregators',
+    description: 'Cross-compare a TON/Jetton swap across STON.fi Omniston RFQ and swap.coffee Aggregator + TokensDB v3 (spread delta %, route hops/splits, price impact %, Jetton verification/trust score, mint/admin/honeypot redlines, max-slippage ceiling) and return deterministic ALLOW/CAUTION/BLOCK + canonical SHA-256 audit receipt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        inputToken: { type: 'string', description: 'Source asset symbol or EQ.../0:... contract address (e.g. TON, USDT)' },
+        outputToken: { type: 'string', description: 'Destination asset symbol or EQ.../0:... contract address (e.g. USDT, STON, NOT)' },
+        inputAmount: { type: 'number', description: 'Human-readable input token amount > 0 (e.g. 100 for 100 TON)' },
+        slippageBps: { type: 'number', description: 'Max allowed slippage tolerance in bps (default: 100)', default: 100 },
+        live: { type: 'boolean', description: 'Fetch live quotes & TokensDB v3 metadata from STON.fi and swap.coffee (default: true)', default: true },
+        stonfiQuote: { type: 'object', description: 'Optional pre-fetched Omniston Quote or STON.fi simulate payload for deterministic replay' },
+        swapCoffeeRoute: { type: 'object', description: 'Optional pre-fetched swap.coffee /v1/route payload for deterministic replay' },
+        inputJettonMeta: { type: 'object', description: 'Optional pre-fetched swap.coffee TokensDB v3 metadata for inputToken' },
+        outputJettonMeta: { type: 'object', description: 'Optional pre-fetched swap.coffee TokensDB v3 metadata for outputToken' },
+        policy: { type: 'object', description: 'Optional cross-aggregator policy threshold overrides' },
+      },
+      required: ['inputToken', 'outputToken', 'inputAmount'],
+    },
+  },
 ];
 
-async function handleToolCall(name, args = {}) {
+async function handleToolCall(name, args = {}, runtimeOptions = {}) {
   const snapshot = loadSnapshot();
 
   if (name === 'ton_jetton_risk_audit') {
@@ -106,24 +174,7 @@ async function handleToolCall(name, args = {}) {
     let asset = findAssetInSnapshot(snapshot, token);
 
     if (!asset && args.liveLookup) {
-      const res = await fetch(`https://tonapi.io/v2/jettons/${encodeURIComponent(token)}`, {
-        headers: { 'User-Agent': 'ton-omniston-ai-guard/1.0' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        asset = {
-          contract_address: token,
-          symbol: data.metadata?.symbol || 'UNKNOWN',
-          display_name: data.metadata?.name || 'Unknown Jetton',
-          decimals: Number(data.metadata?.decimals ?? 9),
-          mintable: Boolean(data.mintable),
-          admin_address: data.admin?.address || null,
-          admin_is_scam: Boolean(data.admin?.is_scam),
-          verification: data.verification || 'none',
-          holders_count: Number(data.holders_count ?? 0),
-          audit_source: 'tonapi-live',
-        };
-      }
+      asset = await fetchTonApiJetton(token);
     }
 
     const audit = auditJetton(asset);
@@ -155,7 +206,7 @@ async function handleToolCall(name, args = {}) {
       if (asset) matchedAddr = asset.contract_address.toLowerCase();
     }
 
-    let list = (snapshot.pools || []).filter((p) => {
+    const list = (snapshot.pools || []).filter((p) => {
       if (!tokenQuery) return true;
       if (matchedAddr) {
         return p.token0_address.toLowerCase() === matchedAddr || p.token1_address.toLowerCase() === matchedAddr;
@@ -197,8 +248,17 @@ async function handleToolCall(name, args = {}) {
     const bidAddr = typeof q.bidAssetAddress === 'object' ? q.bidAssetAddress?.address : (q.bidAssetAddress || q.offerAddress);
     const askAddr = typeof q.askAssetAddress === 'object' ? q.askAssetAddress?.address : (q.askAssetAddress || q.askAddress);
 
-    const bidAsset = findAssetInSnapshot(snapshot, bidAddr);
-    const askAsset = findAssetInSnapshot(snapshot, askAddr);
+    const allowLiveLookup = args.liveLookup !== false;
+    let bidAsset = findAssetInSnapshot(snapshot, bidAddr);
+    let askAsset = findAssetInSnapshot(snapshot, askAddr);
+
+    if (!bidAsset && allowLiveLookup && bidAddr && bidAddr !== NATIVE_TON_ADDRESS) {
+      bidAsset = await fetchTonApiJetton(bidAddr);
+    }
+    if (!askAsset && allowLiveLookup && askAddr && askAddr !== NATIVE_TON_ADDRESS) {
+      askAsset = await fetchTonApiJetton(askAddr);
+    }
+
     const pools = bidAsset && askAsset
       ? findPoolsForPair(snapshot, bidAsset.contract_address, askAsset.contract_address)
       : [];
@@ -224,10 +284,22 @@ async function handleToolCall(name, args = {}) {
     };
   }
 
+  if (name === 'compare_ton_aggregators') {
+    const result = await compareTonAggregators(args, {
+      snapshot,
+      adapter: runtimeOptions.adapter,
+    });
+    return {
+      snapshotGeneratedAt: snapshot.generatedAt,
+      policyDefaults: DEFAULT_CROSS_POLICY,
+      result,
+    };
+  }
+
   throw new Error(`Unknown tool: ${name}`);
 }
 
-export async function handleJsonRpcMessage(msg) {
+export async function handleJsonRpcMessage(msg, runtimeOptions = {}) {
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') {
     return {
       jsonrpc: '2.0',
@@ -267,7 +339,7 @@ export async function handleJsonRpcMessage(msg) {
     if (method === 'tools/call') {
       const toolName = params?.name;
       const toolArgs = params?.arguments || {};
-      const data = await handleToolCall(toolName, toolArgs);
+      const data = await handleToolCall(toolName, toolArgs, runtimeOptions);
       return {
         jsonrpc: '2.0',
         id,
@@ -299,6 +371,123 @@ export async function handleJsonRpcMessage(msg) {
       id,
       error: { code: -32603, message: err.message },
     };
+  }
+}
+
+function parseCliFlags(args) {
+  const flags = { _: [] };
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token.startsWith('--')) {
+      const eqIdx = token.indexOf('=');
+      if (eqIdx !== -1) {
+        flags[token.slice(2, eqIdx)] = token.slice(eqIdx + 1);
+      } else {
+        const key = token.slice(2);
+        const next = args[i + 1];
+        if (next !== undefined && !next.startsWith('-')) {
+          flags[key] = next;
+          i += 1;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (token === '-v' || token === '-h') {
+      flags[token.slice(1)] = true;
+    } else {
+      flags._.push(token);
+    }
+  }
+  return flags;
+}
+
+const CLI_HELP = `TON Omniston AI Guard v${SERVER_INFO.version} — MCP Server & CLI
+
+Usage:
+  ton-omniston-ai-guard                          Start stdio JSON-RPC 2.0 MCP server (default)
+  ton-omniston-ai-guard compare --from <token> --to <token> --amount <n> [--slippage-bps <bps>] [--offline]
+  ton-omniston-ai-guard audit --token <token> [--live]
+  ton-omniston-ai-guard pools [--token <token>] [--usd <n>] [--limit <n>]
+  ton-omniston-ai-guard redline --from <token> --to <token> [--usd <n>] [--slippage-bps <bps>]
+  ton-omniston-ai-guard --version | --help
+`;
+
+export async function runCli(argv, io = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) }, runtimeOptions = {}) {
+  const flags = parseCliFlags(argv);
+  const sub = flags._[0];
+
+  if (flags.version || flags.v || sub === 'version') {
+    io.out(SERVER_INFO.version);
+    return 0;
+  }
+  if (flags.help || flags.h || !sub || sub === 'help') {
+    io.out(CLI_HELP.trim());
+    return 0;
+  }
+
+  try {
+    if (sub === 'compare') {
+      const res = await handleToolCall(
+        'compare_ton_aggregators',
+        {
+          inputToken: flags.from ?? flags['input-token'],
+          outputToken: flags.to ?? flags['output-token'],
+          inputAmount: flags.amount !== undefined ? flags.amount : undefined,
+          slippageBps: flags['slippage-bps'] !== undefined ? flags['slippage-bps'] : 100,
+          live: !flags.offline,
+        },
+        runtimeOptions,
+      );
+      io.out(JSON.stringify(res, null, 2));
+      return flags.strict && res.result.verdict === 'BLOCK' ? 2 : 0;
+    }
+
+    if (sub === 'audit') {
+      const token = flags.token ?? flags._[1];
+      const res = await handleToolCall(
+        'ton_jetton_risk_audit',
+        { token, liveLookup: Boolean(flags.live) },
+        runtimeOptions,
+      );
+      io.out(JSON.stringify(res, null, 2));
+      return 0;
+    }
+
+    if (sub === 'pools') {
+      const res = await handleToolCall(
+        'stonfi_pool_depth_scan',
+        {
+          token: flags.token,
+          tradeUsd: flags.usd !== undefined ? Number(flags.usd) : 10000,
+          limit: flags.limit !== undefined ? Number(flags.limit) : 10,
+          sortBy: flags.sort || 'tvl',
+        },
+        runtimeOptions,
+      );
+      io.out(JSON.stringify(res, null, 2));
+      return 0;
+    }
+
+    if (sub === 'redline') {
+      const res = await handleToolCall(
+        'ton_swap_redline_check',
+        {
+          offerToken: flags.from ?? flags.offer,
+          askToken: flags.to ?? flags.ask,
+          amountUsd: flags.usd !== undefined ? Number(flags.usd) : 1000,
+          slippageBps: flags['slippage-bps'] !== undefined ? Number(flags['slippage-bps']) : 100,
+        },
+        runtimeOptions,
+      );
+      io.out(JSON.stringify(res, null, 2));
+      return 0;
+    }
+
+    io.err(`Unknown CLI subcommand: ${sub}`);
+    return 1;
+  } catch (err) {
+    io.err(JSON.stringify({ error: err.message }));
+    return 1;
   }
 }
 
@@ -390,5 +579,12 @@ function startStdioServer() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  startStdioServer();
+  const cliArgs = process.argv.slice(2);
+  if (cliArgs.length > 0 && !cliArgs.includes('--stdio')) {
+    runCli(cliArgs).then((code) => {
+      process.exitCode = code;
+    });
+  } else {
+    startStdioServer();
+  }
 }

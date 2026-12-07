@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import {
+  CANONICAL_MINTABLE_ALLOWLIST,
   NATIVE_TON_ADDRESS,
   analyzePoolDepth,
   auditJetton,
@@ -265,21 +268,23 @@ test('computeReceiptHash produces identical SHA-256 regardless of object key ord
   assert.equal(h1.length, 64);
 });
 
-// 19. MCP JSON-RPC direct handler: initialize & tools/list returns 4 tools
-test('MCP server initialize and tools/list expose all 4 required tools', async () => {
+// 19. MCP JSON-RPC direct handler: initialize & tools/list returns core tools
+test('MCP server initialize and tools/list expose all required guard tools', async () => {
   const initResp = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   assert.equal(initResp.result.serverInfo.name, 'ton-omniston-ai-guard');
 
   const listResp = await handleJsonRpcMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-  assert.equal(listResp.result.tools.length, 4);
+  assert.ok(listResp.result.tools.length >= 4, `expected >= 4 tools, got ${listResp.result.tools.length}`);
   const names = listResp.result.tools.map((t) => t.name);
-  assert.deepEqual(names, [
+  for (const required of [
     'ton_jetton_risk_audit',
     'stonfi_pool_depth_scan',
     'omniston_quote_guard',
     'ton_swap_redline_check',
-  ]);
-  assert.equal(TOOLS.length, 4);
+  ]) {
+    assert.ok(names.includes(required), `missing required tool: ${required}`);
+  }
+  assert.equal(TOOLS.length, listResp.result.tools.length);
 });
 
 // 20. MCP tools/call works for all 4 tools
@@ -356,4 +361,316 @@ test('MCP stdio rejects frames exceeding 2MB OOM limit without crashing', async 
 
   await new Promise((res) => proc.on('close', res));
   assert.ok(stdout.includes('-32000'), `expected -32000 OOM error, got: ${stdout}`);
+});
+
+// 23. Canonical allowlist uses real mainnet Ethena USDe & tsUSDe addresses (no hallucinated address)
+test('CANONICAL_MINTABLE_ALLOWLIST recognizes real mainnet USDe and tsUSDe as SAFE', () => {
+  const realUsde = 'EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f';
+  const realTsUsde = 'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr';
+  const hallucinatedUsde = 'EQAIb6Kmdfd5yc0r0fA1r1wK1h0T_t-i7-K0Z5d-3-yA02-S';
+
+  assert.equal(CANONICAL_MINTABLE_ALLOWLIST.has(hallucinatedUsde), false);
+  assert.equal(CANONICAL_MINTABLE_ALLOWLIST.has(realUsde), true);
+  assert.equal(CANONICAL_MINTABLE_ALLOWLIST.has(realTsUsde), true);
+
+  const usdeAudit = auditJetton({
+    contract_address: realUsde,
+    symbol: 'USDe',
+    community: true,
+    verification: 'whitelist',
+    mintable: true,
+    admin_address: '0:ab8feb26323e8940202f6fe04fc2531aef520003ba4adca35a15c54e75e602ea',
+    holders_count: 5183,
+  });
+  assert.equal(usdeAudit.verdict, 'SAFE');
+  assert.ok(usdeAudit.flags.includes('CANONICAL_MINTABLE_ISSUER'));
+  assert.equal(usdeAudit.flags.includes('UNVERIFIED_COMMUNITY_TOKEN'), false);
+
+  const tsUsdeAudit = auditJetton({
+    contract_address: realTsUsde,
+    symbol: 'tsUSDe',
+    community: true,
+    verification: 'whitelist',
+    mintable: true,
+    admin_address: '0:1f6277c3ca382dc81b90c8a29d4656d6416b79680ba1188bc64027e434f27bfc',
+    holders_count: 3142,
+  });
+  assert.equal(tsUsdeAudit.verdict, 'SAFE');
+  assert.ok(tsUsdeAudit.flags.includes('CANONICAL_MINTABLE_ISSUER'));
+});
+
+// 24. auditJetton flags mintable=null as UNKNOWN_MINT_AUTHORITY instead of coercing to false
+test('auditJetton does not coerce mintable=null to fixed supply and flags UNKNOWN_MINT_AUTHORITY', () => {
+  const res = auditJetton({
+    contract_address: 'EQUnverifiedMintNull1111111111111111111111111111',
+    symbol: 'MYST',
+    community: true,
+    verification: 'unknown',
+    mintable: null,
+    admin_address: null,
+    holders_count: null,
+  });
+  assert.equal(res.mintable, null);
+  assert.ok(res.flags.includes('UNKNOWN_MINT_AUTHORITY'));
+  assert.equal(res.verdict, 'WARN');
+  assert.ok(res.riskScore >= 25);
+});
+
+// 25. Fail-closed evaluateOmnistonQuote blocks unknown/off-snapshot Jetton & warns on missing price/pool
+test('evaluateOmnistonQuote fails closed (BLOCK) on unknown off-snapshot ask Jetton', () => {
+  const nowSec = 1796600000;
+  const res = evaluateOmnistonQuote({
+    quoteId: 'scam-rfq-direct',
+    bidAssetAddress: NATIVE_TON_ADDRESS,
+    askAssetAddress: 'EQFakeRugPullJettonNotInSnapshot11111111111111111',
+    bidUnits: '100000000000',
+    askUnits: '1',
+    slippageBps: 100,
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+  }, { nowSec });
+
+  assert.equal(res.verdict, 'BLOCK');
+  assert.equal(res.allowSignature, false);
+  assert.ok(res.checks.some((c) => c.id === 'ASK_JETTON_RISK' && c.status === 'BLOCK'));
+  assert.ok(res.checks.some((c) => c.id === 'ROUTE_SPREAD' && c.status === 'WARN'));
+  assert.ok(res.checks.some((c) => c.id === 'POOL_DEPTH_IMPACT' && c.status === 'WARN'));
+  assert.equal(res.metrics.routeSpreadBps, null);
+});
+
+// 26. Fail-closed MCP omniston_quote_guard blocks unknown off-snapshot Jetton (fresh timestamp)
+test('MCP omniston_quote_guard fails closed (BLOCK) for unknown Jetton with 99.999% loss', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const resp = await handleJsonRpcMessage({
+    jsonrpc: '2.0',
+    id: 99,
+    method: 'tools/call',
+    params: {
+      name: 'omniston_quote_guard',
+      arguments: {
+        liveLookup: false,
+        quote: {
+          quoteId: 'scam-rfq-mcp',
+          bidAssetAddress: NATIVE_TON_ADDRESS,
+          askAssetAddress: 'EQFakeRugPullJettonNotInSnapshot11111111111111111',
+          bidUnits: '100000000000',
+          askUnits: '1',
+          slippageBps: 100,
+          quoteTimestamp: nowSec - 5,
+          tradeStartDeadline: nowSec + 60,
+        },
+      },
+    },
+  });
+  assert.equal(resp.result.isError, false);
+  const payload = JSON.parse(resp.result.content[0].text);
+  assert.equal(payload.result.verdict, 'BLOCK');
+  assert.equal(payload.result.allowSignature, false);
+  assert.ok(payload.result.checks.some((c) => c.id === 'ASK_JETTON_RISK' && c.status === 'BLOCK'));
+});
+
+// 27. Cross-decimal predatory 50% USDT->TON referrer/integrator fee is BLOCKED at 5000 bps
+test('evaluateOmnistonQuote blocks predatory 50% bid-denominated fee on 6-dec USDT -> 9-dec TON', () => {
+  const nowSec = 1796600000;
+  const usdtAddr = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+  const ctx = {
+    nowSec,
+    bidAsset: { contract_address: usdtAddr, symbol: 'USD₮', decimals: 6, dex_price_usd: 1.0, verification: 'whitelist', mintable: true, admin_address: '0:abc', holders_count: 3000000 },
+    askAsset: { contract_address: NATIVE_TON_ADDRESS, symbol: 'TON', kind: 'Ton', decimals: 9, dex_price_usd: 1.56 },
+    pool: { address: 'EQPoolTonUsdt', tvl_usd: 4_000_000, volume_24h_usd: 900_000, lp_fee: 20, protocol_fee: 10 },
+  };
+  const askTonUnits = String(Math.round((500 / 1.56) * 1e9));
+
+  // Legacy referrerFeeUnits / referrerFeeAsset
+  const rLegacy = evaluateOmnistonQuote({
+    quoteId: 'pred-50pct-legacy',
+    bidAssetAddress: usdtAddr,
+    askAssetAddress: NATIVE_TON_ADDRESS,
+    bidUnits: '500000000',
+    askUnits: askTonUnits,
+    referrerFeeAsset: usdtAddr,
+    referrerFeeUnits: '250000000',
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(rLegacy.verdict, 'BLOCK');
+  assert.equal(rLegacy.allowSignature, false);
+  assert.equal(rLegacy.metrics.totalFeeBps, 5000);
+  assert.ok(rLegacy.checks.some((c) => c.id === 'FEE_BURDEN' && c.status === 'BLOCK'));
+
+  // Omniston v1beta8 integratorFeeUnits / integratorFeeAsset
+  const rV1Beta8 = evaluateOmnistonQuote({
+    quoteId: 'pred-50pct-v1beta8',
+    bidAssetAddress: usdtAddr,
+    askAssetAddress: NATIVE_TON_ADDRESS,
+    bidUnits: '500000000',
+    askUnits: askTonUnits,
+    integratorFeeAsset: usdtAddr,
+    integratorFeeUnits: '250000000',
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(rV1Beta8.verdict, 'BLOCK');
+  assert.equal(rV1Beta8.allowSignature, false);
+  assert.equal(rV1Beta8.metrics.totalFeeBps, 5000);
+});
+
+// 28. Cross-decimal benign 10 bps TON->USDT protocol fee passes as SAFE + Omniston v1beta8 integratorFeePips support
+test('evaluateOmnistonQuote approves benign 10 bps TON->USDT fee and evaluates v1beta8 integratorFeePips', () => {
+  const nowSec = 1796600000;
+  const usdtAddr = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+  const ctx = {
+    nowSec,
+    bidAsset: { contract_address: NATIVE_TON_ADDRESS, symbol: 'TON', kind: 'Ton', decimals: 9, dex_price_usd: 5.0 },
+    askAsset: { contract_address: usdtAddr, symbol: 'USD₮', decimals: 6, dex_price_usd: 1.0, verification: 'whitelist', mintable: true, admin_address: '0:abc', holders_count: 3000000 },
+    pool: { address: 'EQPoolTonUsdt', tvl_usd: 4_000_000, volume_24h_usd: 900_000, lp_fee: 20, protocol_fee: 10 },
+  };
+
+  // Benign 0.1 TON (10 bps) protocol fee on 100 TON -> 500 USDT
+  const benign = evaluateOmnistonQuote({
+    quoteId: 'benign-10bps',
+    bidAssetAddress: NATIVE_TON_ADDRESS,
+    askAssetAddress: usdtAddr,
+    bidUnits: '100000000000',
+    askUnits: '500000000',
+    protocolFeeAsset: NATIVE_TON_ADDRESS,
+    protocolFeeUnits: '100000000',
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(benign.verdict, 'SAFE');
+  assert.equal(benign.allowSignature, true);
+  assert.equal(benign.metrics.totalFeeBps, 10);
+  assert.ok(benign.checks.some((c) => c.id === 'FEE_BURDEN' && c.status === 'SAFE'));
+
+  // Omniston v1beta8 integratorFeePips: 3000 pips = 30 bps -> SAFE
+  const pipsSafe = evaluateOmnistonQuote({
+    quoteId: 'pips-30bps',
+    bidAssetAddress: NATIVE_TON_ADDRESS,
+    askAssetAddress: usdtAddr,
+    bidUnits: '100000000000',
+    askUnits: '500000000',
+    integratorFeePips: 3000,
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(pipsSafe.verdict, 'SAFE');
+  assert.equal(pipsSafe.metrics.totalFeeBps, 30);
+
+  // Omniston v1beta8 predatory integratorFeePips: 50000 pips = 500 bps -> BLOCK
+  const pipsBlock = evaluateOmnistonQuote({
+    quoteId: 'pips-500bps',
+    bidAssetAddress: NATIVE_TON_ADDRESS,
+    askAssetAddress: usdtAddr,
+    bidUnits: '100000000000',
+    askUnits: '500000000',
+    integratorFeePips: 50000,
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(pipsBlock.verdict, 'BLOCK');
+  assert.equal(pipsBlock.allowSignature, false);
+  assert.equal(pipsBlock.metrics.totalFeeBps, 500);
+
+  // Unknown third-party fee asset fails closed as WARN (never SAFE)
+  const thirdPartyFee = evaluateOmnistonQuote({
+    quoteId: 'third-party-fee',
+    bidAssetAddress: NATIVE_TON_ADDRESS,
+    askAssetAddress: usdtAddr,
+    bidUnits: '100000000000',
+    askUnits: '500000000',
+    integratorFeeAsset: 'EQThirdPartyUnknownFeeAsset1111111111111111111111',
+    integratorFeeUnits: '1000000',
+    quoteTimestamp: nowSec - 5,
+    tradeStartDeadline: nowSec + 60,
+    slippageBps: 50,
+  }, ctx);
+  assert.equal(thirdPartyFee.verdict, 'WARN');
+  assert.equal(thirdPartyFee.allowSignature, false);
+  assert.ok(thirdPartyFee.checks.some((c) => c.id === 'FEE_BURDEN' && c.status === 'WARN'));
+});
+
+// 29. Browser docs/index.html inline script syntax, mintable:null label, and SHA-256 receipt parity with src/guard.mjs
+test('docs/index.html renders mintable=null as unknown (not fixed) and matches Node SHA-256 canonical receipt hash', () => {
+  const html = readFileSync(resolve(ROOT, 'docs', 'index.html'), 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'expected inline <script> block in docs/index.html');
+  const scriptSrc = scriptMatch[1];
+
+  // Validate syntax via vm.Script (catches any browser JS syntax error)
+  new vm.Script(scriptSrc, { filename: 'docs/index.html' });
+
+  // Extract pure helpers (stableStringify & formatMintableLabel) and run them in a VM sandbox
+  const fnSrcMatch = scriptSrc.match(/(function stableStringify[\s\S]*?function formatMintableLabel[\s\S]*?\n    \})/);
+  assert.ok(fnSrcMatch, 'expected stableStringify and formatMintableLabel in docs/index.html');
+  const sandbox = {};
+  vm.runInNewContext(`${fnSrcMatch[1]}; this.stableStringify = stableStringify; this.formatMintableLabel = formatMintableLabel;`, sandbox);
+
+  // mintable=null / undefined must NEVER render as "fixed"
+  const nullLabel = sandbox.formatMintableLabel({ mintable: null });
+  assert.ok(nullLabel.text.includes('unknown'), `expected unknown, got ${nullLabel.text}`);
+  assert.equal(nullLabel.html.includes('fixed'), false);
+
+  const undefLabel = sandbox.formatMintableLabel({});
+  assert.ok(undefLabel.text.includes('unknown'));
+  assert.equal(undefLabel.html.includes('fixed'), false);
+
+  assert.equal(sandbox.formatMintableLabel({ mintable: true }).text, 'mintable');
+  assert.equal(sandbox.formatMintableLabel({ mintable: false }).text, 'fixed');
+
+  // Canonical receipt SHA-256 parity between docs/index.html stableStringify and src/guard.mjs computeReceiptHash
+  const receiptA = {
+    evaluatedAtSec: 1796600000,
+    verdict: 'SAFE',
+    schema: 'ton-omniston-ai-guard/receipt/v1',
+    quoteId: 'parity-1',
+    resolverName: 'STON.fi Direct / Omniston Sim',
+    bidAddress: NATIVE_TON_ADDRESS,
+    askAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+    metrics: { tradeUsd: 1000, expectedAskUsd: 997, routeSpreadBps: 30, slippageBps: 100, totalFeeBps: 0, estimatedPoolImpactBps: 0.6, poolTvlUsd: 3500000 },
+    checks: [{ status: 'SAFE', id: 'SLIPPAGE_CAP', value: 100, threshold: '<= 150 bps', detail: 'ok' }],
+  };
+  const receiptB = {
+    schema: receiptA.schema,
+    quoteId: receiptA.quoteId,
+    resolverName: receiptA.resolverName,
+    bidAddress: receiptA.bidAddress,
+    askAddress: receiptA.askAddress,
+    verdict: receiptA.verdict,
+    metrics: { poolTvlUsd: 3500000, estimatedPoolImpactBps: 0.6, totalFeeBps: 0, slippageBps: 100, routeSpreadBps: 30, expectedAskUsd: 997, tradeUsd: 1000 },
+    checks: [{ detail: 'ok', threshold: '<= 150 bps', value: 100, id: 'SLIPPAGE_CAP', status: 'SAFE' }],
+    evaluatedAtSec: 1796600000,
+  };
+  const browserHashA = createHash('sha256').update(sandbox.stableStringify(receiptA)).digest('hex');
+  const browserHashB = createHash('sha256').update(sandbox.stableStringify(receiptB)).digest('hex');
+  const nodeHash = computeReceiptHash(receiptB);
+  assert.equal(browserHashA, nodeHash);
+  assert.equal(browserHashB, nodeHash);
+});
+
+// 30. Live snapshot achieves full on-chain audit coverage with zero mintable=null and canonical USDe/tsUSDe SAFE
+test('live docs/data/snapshot.json has full on-chain audit coverage and real canonical USDe/tsUSDe SAFE', () => {
+  assert.equal(SNAPSHOT.summary.auditedJettons, SNAPSHOT.jettons.length);
+  assert.ok(
+    SNAPSHOT.summary.onchainVerifiedJettons >= Math.min(40, SNAPSHOT.jettons.length),
+    `expected >= 40 on-chain verified jettons, got ${SNAPSHOT.summary.onchainVerifiedJettons}`,
+  );
+  assert.equal(SNAPSHOT.summary.unknownMintableJettons ?? 0, 0);
+  assert.equal(SNAPSHOT.jettons.filter((j) => j.mintable === null || j.mintable === undefined).length, 0);
+
+  const usde = SNAPSHOT.jettons.find((j) => j.contract_address === 'EQAIb6KmdfdDR7CN1GBqVJuP25iCnLKCvBlJ07Evuu2dzP5f');
+  if (usde) {
+    assert.equal(usde.verdict, 'SAFE');
+    assert.ok(usde.flags.includes('CANONICAL_MINTABLE_ISSUER'));
+  }
+  const tsUsde = SNAPSHOT.jettons.find((j) => j.contract_address === 'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr');
+  if (tsUsde) {
+    assert.equal(tsUsde.verdict, 'SAFE');
+    assert.ok(tsUsde.flags.includes('CANONICAL_MINTABLE_ISSUER'));
+  }
 });

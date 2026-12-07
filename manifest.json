@@ -2,8 +2,8 @@
   "manifest_version": "0.2",
   "name": "ton-omniston-ai-guard-mcp",
   "display_name": "TON Omniston AI Guard MCP",
-  "version": "1.0.0",
-  "description": "Pre-signature STON.fi Omniston RFQ risk guard and TON Jetton/pool audit MCP server.",
+  "version": "1.1.0",
+  "description": "Pre-signature STON.fi Omniston & swap.coffee cross-aggregator risk guard and TON Jetton/pool audit MCP server.",
   "author": {
     "name": "xgbtxy",
     "url": "https://github.com/xgbtxy"
@@ -40,6 +40,10 @@
     {
       "name": "ton_swap_redline_check",
       "description": "Run an end-to-end pre-swap redline check for a TON/Jetton swap pair with USD trade size and slippage tolerance against live STON.fi pool depth and Jetton audits."
+    },
+    {
+      "name": "compare_ton_aggregators",
+      "description": "Cross-compare a TON swap across STON.fi Omniston RFQ and swap.coffee Aggregator + TokensDB v3 and return ALLOW/CAUTION/BLOCK + SHA-256 receipt."
     }
   ],
   "compatibility": {

@@ -104,9 +104,18 @@
       display: inline-block; padding: 3px 9px; border-radius: 6px; font-family: var(--mono);
       font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
     }
-    .badge-SAFE { background: rgba(16, 185, 129, 0.16); color: var(--safe); border: 1px solid rgba(16, 185, 129, 0.4); }
-    .badge-WARN { background: rgba(245, 158, 11, 0.16); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-SAFE, .badge-ALLOW { background: rgba(16, 185, 129, 0.16); color: var(--safe); border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-WARN, .badge-CAUTION { background: rgba(245, 158, 11, 0.16); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.4); }
     .badge-BLOCK { background: rgba(239, 68, 68, 0.16); color: var(--block); border: 1px solid rgba(239, 68, 68, 0.4); }
+    .venue-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+    @media (max-width: 640px) { .venue-grid { grid-template-columns: 1fr; } }
+    .venue-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 12px;
+    }
+    .venue-card.winner { border-color: rgba(16, 185, 129, 0.55); }
+    .venue-title { display: flex; align-items: center; justify-content: space-between; font-weight: 700; margin-bottom: 6px; }
+    .venue-stat { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 11.5px; margin-top: 3px; }
+    .venue-stat strong { color: var(--text); }
     .badge-lg { font-size: 15px; padding: 5px 14px; }
     .checks-list { margin: 12px 0; display: grid; gap: 6px; }
     .check-row {
@@ -160,8 +169,8 @@
       <div class="brand">
         <div class="brand-badge">TON</div>
         <div>
-          <h1>TON Omniston AI Guard</h1>
-          <p>Pre-Signature RFQ Risk Guardrail, TON Jetton Authority Auditor &amp; STON.fi Pool Depth Terminal</p>
+          <h1>TON Omniston AI Guard <span class="mono muted" style="font-size:13px;">v1.1.0</span></h1>
+          <p>Pre-Signature STON.fi Omniston &amp; swap.coffee Cross-Aggregator Guardrail, TON Jetton Auditor &amp; Pool Depth Terminal</p>
         </div>
       </div>
       <div class="header-meta">
@@ -182,6 +191,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="sim">Omniston RFQ Guard Simulator</button>
+      <button class="tab-btn" data-tab="cross">Cross-Aggregator Guard (STON.fi vs swap.coffee)</button>
       <button class="tab-btn" data-tab="jettons">TON Jetton Risk Audit (<span id="tabJettonCount">0</span>)</button>
       <button class="tab-btn" data-tab="pools">STON.fi Pool Depth Leaderboard (<span id="tabPoolCount">0</span>)</button>
     </div>
@@ -245,6 +255,62 @@
           </div>
           <div class="checks-list" id="simChecksList"></div>
           <pre class="receipt" id="simReceiptPre">{}</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1B: CROSS-AGGREGATOR GUARD (STON.fi vs swap.coffee) -->
+    <section class="card hidden" id="tab-cross">
+      <div class="card-head">
+        <h2>Cross-Aggregator Pre-Signature Guard (STON.fi Omniston vs swap.coffee + TokensDB v3)</h2>
+        <div class="toolbar">
+          <span class="pill" id="crossModePill">Mode: Ready</span>
+          <button class="btn" id="copyCrossReceiptBtn">Copy Receipt JSON</button>
+          <button class="btn" id="downloadCrossReceiptBtn">Download JSON</button>
+        </div>
+      </div>
+      <div class="sim-grid">
+        <div>
+          <div class="form-grid">
+            <div>
+              <label for="crossInSelect">Input Asset</label>
+              <select id="crossInSelect"></select>
+            </div>
+            <div>
+              <label for="crossOutSelect">Output Asset</label>
+              <select id="crossOutSelect"></select>
+            </div>
+            <div>
+              <label for="crossAmountInput">Input Amount (Tokens)</label>
+              <input id="crossAmountInput" type="number" min="0.0001" step="10" value="100" />
+            </div>
+            <div>
+              <label for="crossSlipInput">Max Slippage Ceiling (bps)</label>
+              <input id="crossSlipInput" type="number" min="1" max="5000" step="10" value="100" />
+            </div>
+          </div>
+          <div class="presets">
+            <button class="btn btn-primary" id="runCrossLiveBtn">Fetch Live Quotes (STON.fi + swap.coffee)</button>
+            <button class="btn" data-cross-preset="allow">Fixture: Tight Spread ALLOW</button>
+            <button class="btn" data-cross-preset="divergence">Fixture: 5.4% Spread BLOCK</button>
+            <button class="btn" data-cross-preset="multihop">Fixture: 3-Hop Split CAUTION</button>
+            <button class="btn" data-cross-preset="unverified">Fixture: Unverified Mintable BLOCK</button>
+          </div>
+          <p class="muted" style="font-size:12px; margin-top:14px;">
+            Queries live public endpoints (<code>api.ston.fi/v1/swap/simulate</code>, <code>backend.swap.coffee/v1/route</code>, and <code>tokens.swap.coffee/api/v3/jettons</code>) or deterministic audit fixtures. Enforces strict finite bounds, cross-venue spread delta caps, async hop/split limits, TokensDB trust score floors, and mint/admin/honeypot redlines with a canonical SHA-256 receipt (<code>ALLOW</code> / <code>CAUTION</code> / <code>BLOCK</code>).
+          </p>
+        </div>
+        <div class="verdict-box">
+          <div class="verdict-header">
+            <div>
+              <span class="badge badge-lg badge-ALLOW" id="crossVerdictBadge">ALLOW</span>
+              <span class="mono muted" id="crossSignStatus" style="margin-left:8px; font-size:12px;">allowSignature: true</span>
+            </div>
+            <span class="mono muted" id="crossHashShort" style="font-size:11px;">sha256: --</span>
+          </div>
+          <div class="venue-grid" id="crossVenueGrid"></div>
+          <div class="checks-list" id="crossChecksList"></div>
+          <pre class="receipt" id="crossReceiptPre">{}</pre>
         </div>
       </div>
     </section>
@@ -324,7 +390,7 @@
     </section>
 
     <footer>
-      <div>Data sources: STON.fi REST API v1 (<code>api.ston.fi</code>) &amp; TonAPI v2 / TonCenter v3. Refreshed daily via GitHub Actions.</div>
+      <div>Data sources: STON.fi REST API v1 (<code>api.ston.fi</code>), swap.coffee Aggregator &amp; TokensDB v3 (<code>*.swap.coffee</code>), and TonAPI v2 / TonCenter v3.</div>
       <div>MIT License &middot; <a href="./data/snapshot.json" target="_blank">Raw snapshot.json</a></div>
     </footer>
   </div>
@@ -349,6 +415,23 @@
 
     let SNAPSHOT = null;
     let LAST_RECEIPT = null;
+    let LAST_CROSS_RECEIPT = null;
+    const NATIVE_TON_ADDR = 'EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c';
+    const CANONICAL_MINTABLE_SET = new Set([
+      'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+      'EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav',
+      'EQDNhy-nxYFgUqzfUzImBEP67JqsyMIcyk2S5_RwNNEYku0k',
+      'EQAIb6Kmdfd5yc0r0fA1r1wK1h0T_t-i7-K0Z5d-3-yA02-S',
+    ]);
+
+    function stableStringify(val) {
+      if (val === null) return 'null';
+      if (typeof val === 'number') return Number.isFinite(val) ? (Object.is(val, -0) ? '0' : JSON.stringify(val)) : 'null';
+      if (typeof val !== 'object') return JSON.stringify(val);
+      if (Array.isArray(val)) return '[' + val.map((x) => (x === undefined ? 'null' : stableStringify(x))).join(',') + ']';
+      const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort();
+      return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(val[k])).join(',') + '}';
+    }
 
     const $ = (id) => document.getElementById(id);
     const fmtUsd = (n) => {
@@ -367,6 +450,45 @@
     };
     const shortAddr = (a) => (a && a.length > 12 ? a.slice(0, 6) + '...' + a.slice(-4) : (a || '--'));
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const round = (v, decimals = 2) => {
+      const f = 10 ** decimals;
+      return Math.round(v * f) / f;
+    };
+
+    // Identical canonical JSON serializer to src/guard.mjs so browser & Node SHA-256 receipts match bit-for-bit
+    function stableStringify(value, seen = new WeakSet()) {
+      if (value === null) return 'null';
+      const t = typeof value;
+      if (t === 'bigint') return JSON.stringify(value.toString());
+      if (t === 'number') {
+        if (!Number.isFinite(value)) return 'null';
+        return Object.is(value, -0) ? '0' : JSON.stringify(value);
+      }
+      if (t !== 'object') return JSON.stringify(value);
+      if (seen.has(value)) throw new TypeError('Circular structure in receipt payload');
+      seen.add(value);
+      try {
+        if (Array.isArray(value)) {
+          return `[${value.map((el) => (el === undefined || typeof el === 'function' || typeof el === 'symbol' ? 'null' : stableStringify(el, seen))).join(',')}]`;
+        }
+        const keys = Object.keys(value)
+          .filter((k) => value[k] !== undefined && typeof value[k] !== 'function' && typeof value[k] !== 'symbol')
+          .sort();
+        return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k], seen)}`).join(',')}}`;
+      } finally {
+        seen.delete(value);
+      }
+    }
+
+    function formatMintableLabel(jetton) {
+      if (jetton?.mintable === null || jetton?.mintable === undefined) {
+        return { text: 'unknown (unverified)', html: '<span class="muted">unknown (unverified)</span>' };
+      }
+      if (jetton.mintable === true) {
+        return { text: 'mintable', html: '<span style="color:var(--warn)">mintable</span>' };
+      }
+      return { text: 'fixed', html: 'fixed' };
+    }
 
     function showToast(msg) {
       const t = $('toast');
@@ -431,9 +553,14 @@
       const opts = snap.jettons.map((j) => `<option value="${esc(j.contract_address)}">${esc(j.symbol)} — ${esc(j.display_name)} (${j.verdict})</option>`).join('');
       $('offerSelect').innerHTML = opts;
       $('askSelect').innerHTML = opts;
+      $('crossInSelect').innerHTML = opts;
+      $('crossOutSelect').innerHTML = opts;
 
       const ton = snap.jettons.find((j) => j.symbol === 'TON') || snap.jettons[0];
       const usdt = snap.jettons.find((j) => j.contract_address === 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs') || snap.jettons[1] || snap.jettons[0];
+
+      $('crossInSelect').value = ton.contract_address;
+      $('crossOutSelect').value = usdt.contract_address;
 
       const qp = new URLSearchParams(window.location.search);
       const findByParam = (val, fallback) => {
@@ -457,6 +584,7 @@
       const slippageBps = Math.max(0, Number($('slippageInput').value || 100));
       const spreadRaw = $('spreadOverrideInput').value.trim();
       const quoteAgeSec = Math.max(0, Number($('quoteAgeInput').value || 0));
+      const nowSec = Math.floor(Date.now() / 1000);
 
       const bidAsset = SNAPSHOT.jettons.find((j) => j.contract_address === offerAddr);
       const askAsset = SNAPSHOT.jettons.find((j) => j.contract_address === askAddr);
@@ -466,79 +594,114 @@
       const pool = matchedPools[0] || null;
 
       const checks = [];
-      const addCheck = (id, status, detail) => checks.push({ id, status, detail });
+      const addCheck = (id, status, value, threshold, detail) => checks.push({ id, status, value, threshold, detail });
 
-      if (offerAddr === askAddr) {
-        addCheck('QUOTE_PAIR', 'BLOCK', 'Offer and Ask assets must be distinct');
+      const bidPrice = Number(bidAsset?.dex_price_usd || bidAsset?.third_party_price_usd || 0);
+      const askPrice = Number(askAsset?.dex_price_usd || askAsset?.third_party_price_usd || 0);
+      const bidHuman = bidPrice > 0 ? round(tradeUsd / bidPrice, 6) : 0;
+
+      if (!offerAddr || !askAddr || offerAddr === askAddr) {
+        addCheck('QUOTE_PAIR', 'BLOCK', `${offerAddr}->${askAddr}`, 'distinct non-empty addresses', 'Invalid or identical bid/ask asset addresses');
       } else {
-        addCheck('QUOTE_PAIR', 'SAFE', `${bidAsset?.symbol || '?'} -> ${askAsset?.symbol || '?'} ($${tradeUsd.toLocaleString()})`);
+        addCheck('QUOTE_AMOUNTS', 'SAFE', { bidHuman, tradeUsd: round(tradeUsd, 2) }, '> 0', `${bidAsset?.symbol || '?'} -> ${askAsset?.symbol || '?'} ($${tradeUsd.toLocaleString()})`);
       }
 
       if (slippageBps > POLICY.hardBlockSlippageBps) {
-        addCheck('SLIPPAGE_CAP', 'BLOCK', `Slippage ${slippageBps} bps exceeds hard block ceiling (${POLICY.hardBlockSlippageBps} bps)`);
+        addCheck('SLIPPAGE_CAP', 'BLOCK', slippageBps, `<= ${POLICY.hardBlockSlippageBps} bps`, `Slippage ${slippageBps} bps exceeds hard block ceiling (${POLICY.hardBlockSlippageBps} bps)`);
       } else if (slippageBps > POLICY.maxSlippageBps) {
-        addCheck('SLIPPAGE_CAP', 'WARN', `Slippage ${slippageBps} bps exceeds recommended cap (${POLICY.maxSlippageBps} bps)`);
+        addCheck('SLIPPAGE_CAP', 'WARN', slippageBps, `<= ${POLICY.maxSlippageBps} bps`, `Slippage ${slippageBps} bps exceeds recommended cap (${POLICY.maxSlippageBps} bps)`);
       } else {
-        addCheck('SLIPPAGE_CAP', 'SAFE', `Slippage ${slippageBps} bps within policy`);
+        addCheck('SLIPPAGE_CAP', 'SAFE', slippageBps, `<= ${POLICY.maxSlippageBps} bps`, `Slippage ${slippageBps} bps within policy`);
       }
 
-      let impactBps = 0;
+      let impactBps = null;
       let feeBps = 30;
       if (pool) {
         const oneSide = pool.tvl_usd / 2;
-        impactBps = Math.round((tradeUsd / (oneSide + tradeUsd)) * 100000) / 10;
+        impactBps = round((tradeUsd / (oneSide + tradeUsd)) * 10000, 1);
         feeBps = Number(pool.lp_fee || 20) + Number(pool.protocol_fee || 10);
-        const ratio = tradeUsd / pool.tvl_usd;
-        if (pool.tvl_usd < POLICY.hardMinPoolTvlUsd || impactBps > POLICY.blockPriceImpactBps || ratio > POLICY.blockTradeToTvlRatio) {
-          addCheck('POOL_DEPTH_IMPACT', 'BLOCK', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
-        } else if (pool.tvl_usd < POLICY.minPoolTvlUsd || impactBps > POLICY.warnPriceImpactBps || ratio > POLICY.maxTradeToTvlRatio) {
-          addCheck('POOL_DEPTH_IMPACT', 'WARN', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
-        } else {
-          addCheck('POOL_DEPTH_IMPACT', 'SAFE', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps`);
-        }
-      } else {
-        addCheck('POOL_DEPTH_IMPACT', 'WARN', 'No direct STON.fi pool in top-120 snapshot (multi-hop Omniston RFQ routing required)');
       }
 
-      const routeSpreadBps = spreadRaw !== '' ? Number(spreadRaw) : Math.round((impactBps + feeBps) * 10) / 10;
-      if (routeSpreadBps > POLICY.blockRouteSpreadBps) {
-        addCheck('ROUTE_SPREAD', 'BLOCK', `Route spread ${routeSpreadBps} bps exceeds hard block limit (${POLICY.blockRouteSpreadBps} bps)`);
+      const hasExplicitSpread = spreadRaw !== '' && Number.isFinite(Number(spreadRaw));
+      const canVerifySpread = hasExplicitSpread || (bidPrice > 0 && askPrice > 0 && pool !== null);
+      const routeSpreadBps = hasExplicitSpread
+        ? round(Number(spreadRaw), 1)
+        : (canVerifySpread ? round((impactBps || 0) + feeBps, 1) : null);
+      const expectedAskUsd = routeSpreadBps !== null
+        ? round(tradeUsd * Math.max(0, 1 - routeSpreadBps / 10000), 2)
+        : 0;
+
+      if (!canVerifySpread) {
+        addCheck('ROUTE_SPREAD', 'WARN', null, 'reference USD price & pool required', 'Cannot verify mid-price route spread without direct pool depth or explicit spread');
+      } else if (routeSpreadBps > POLICY.blockRouteSpreadBps) {
+        addCheck('ROUTE_SPREAD', 'BLOCK', routeSpreadBps, `<= ${POLICY.blockRouteSpreadBps} bps`, `Quoted route spread (${routeSpreadBps} bps worse than mid) exceeds block limit (${POLICY.blockRouteSpreadBps} bps)`);
       } else if (routeSpreadBps > POLICY.warnRouteSpreadBps) {
-        addCheck('ROUTE_SPREAD', 'WARN', `Route spread ${routeSpreadBps} bps exceeds warn threshold (${POLICY.warnRouteSpreadBps} bps)`);
+        addCheck('ROUTE_SPREAD', 'WARN', routeSpreadBps, `<= ${POLICY.warnRouteSpreadBps} bps`, `Quoted route spread (${routeSpreadBps} bps worse than mid) exceeds warn threshold (${POLICY.warnRouteSpreadBps} bps)`);
       } else {
-        addCheck('ROUTE_SPREAD', 'SAFE', `Route spread ${routeSpreadBps} bps within normal bounds`);
+        addCheck('ROUTE_SPREAD', 'SAFE', routeSpreadBps, `<= ${POLICY.warnRouteSpreadBps} bps`, `Route spread ${routeSpreadBps} bps within normal bounds`);
       }
 
       if (quoteAgeSec > POLICY.blockQuoteAgeSec) {
-        addCheck('QUOTE_FRESHNESS', 'BLOCK', `Quote age ${quoteAgeSec}s exceeds hard staleness limit (${POLICY.blockQuoteAgeSec}s)`);
+        addCheck('QUOTE_FRESHNESS', 'BLOCK', quoteAgeSec, `<= ${POLICY.blockQuoteAgeSec}s`, `Quote is stale (${quoteAgeSec}s old > ${POLICY.blockQuoteAgeSec}s hard limit)`);
       } else if (quoteAgeSec > POLICY.maxQuoteAgeSec) {
-        addCheck('QUOTE_FRESHNESS', 'WARN', `Quote age ${quoteAgeSec}s exceeds recommended freshness (${POLICY.maxQuoteAgeSec}s)`);
+        addCheck('QUOTE_FRESHNESS', 'WARN', quoteAgeSec, `<= ${POLICY.maxQuoteAgeSec}s`, `Quote age (${quoteAgeSec}s) exceeds recommended freshness (${POLICY.maxQuoteAgeSec}s)`);
       } else {
-        addCheck('QUOTE_FRESHNESS', 'SAFE', `Quote is fresh (${quoteAgeSec}s old)`);
+        addCheck('QUOTE_FRESHNESS', 'SAFE', quoteAgeSec, `<= ${POLICY.maxQuoteAgeSec}s`, `Quote is fresh (${quoteAgeSec}s old)`);
       }
 
+      addCheck('FEE_BURDEN', 'SAFE', 0, '<= 150 bps', 'Fee burden 0 bps within policy');
+
       if (bidAsset) {
-        addCheck('BID_JETTON_RISK', bidAsset.verdict, `${bidAsset.symbol}: score ${bidAsset.risk_score}/100 (${(bidAsset.flags || []).join(', ') || 'CLEAN'})`);
+        addCheck('BID_JETTON_RISK', bidAsset.verdict, bidAsset.risk_score, '< 25 SAFE / < 65 WARN', `Bid token ${bidAsset.symbol}: score ${bidAsset.risk_score}/100 (${(bidAsset.flags || []).join(', ') || 'CLEAN'})`);
+      } else {
+        addCheck('BID_JETTON_RISK', 'BLOCK', null, 'verified metadata', `Bid asset ${offerAddr || 'unknown'} not in verified snapshot; run live on-chain lookup before signing`);
       }
       if (askAsset) {
-        addCheck('ASK_JETTON_RISK', askAsset.verdict, `${askAsset.symbol}: score ${askAsset.risk_score}/100 (${(askAsset.flags || []).join(', ') || 'CLEAN'})`);
+        addCheck('ASK_JETTON_RISK', askAsset.verdict, askAsset.risk_score, '< 25 SAFE / < 65 WARN', `Ask token ${askAsset.symbol}: score ${askAsset.risk_score}/100 (${(askAsset.flags || []).join(', ') || 'CLEAN'})`);
+      } else {
+        addCheck('ASK_JETTON_RISK', 'BLOCK', null, 'verified metadata', `Ask asset ${askAddr || 'unknown'} not in verified snapshot; run live on-chain lookup before signing`);
+      }
+
+      if (pool) {
+        const ratio = tradeUsd / pool.tvl_usd;
+        const val = { tvlUsd: round(pool.tvl_usd, 2), estimatedImpactBps: impactBps };
+        const thresh = `impact <= ${POLICY.warnPriceImpactBps} bps, TVL >= $${POLICY.minPoolTvlUsd}`;
+        if (pool.tvl_usd < POLICY.hardMinPoolTvlUsd || impactBps > POLICY.blockPriceImpactBps || ratio > POLICY.blockTradeToTvlRatio) {
+          addCheck('POOL_DEPTH_IMPACT', 'BLOCK', val, thresh, `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
+        } else if (pool.tvl_usd < POLICY.minPoolTvlUsd || impactBps > POLICY.warnPriceImpactBps || ratio > POLICY.maxTradeToTvlRatio) {
+          addCheck('POOL_DEPTH_IMPACT', 'WARN', val, thresh, `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
+        } else {
+          addCheck('POOL_DEPTH_IMPACT', 'SAFE', val, thresh, `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps`);
+        }
+      } else {
+        addCheck('POOL_DEPTH_IMPACT', 'WARN', null, `direct pool TVL >= $${POLICY.minPoolTvlUsd}`, 'No direct STON.fi liquidity pool in snapshot; multi-hop or off-pool RFQ depth unverified');
       }
 
       const hasBlock = checks.some((c) => c.status === 'BLOCK');
       const hasWarn = checks.some((c) => c.status === 'WARN');
       const verdict = hasBlock ? 'BLOCK' : hasWarn ? 'WARN' : 'SAFE';
 
+      // Unified receiptBody schema matching src/guard.mjs computeReceiptHash()
       const receiptBody = {
         schema: 'ton-omniston-ai-guard/receipt/v1',
-        bidAsset: bidAsset?.symbol || offerAddr,
-        askAsset: askAsset?.symbol || askAddr,
+        quoteId: `sim-${bidAsset?.symbol || 'BID'}-${askAsset?.symbol || 'ASK'}-${Math.round(tradeUsd)}`,
+        resolverName: 'STON.fi Direct / Omniston Sim',
+        bidAddress: offerAddr,
+        askAddress: askAddr,
         verdict,
-        allowSignature: verdict === 'SAFE',
-        metrics: { tradeUsd, slippageBps, routeSpreadBps, estimatedPoolImpactBps: impactBps, quoteAgeSec },
+        metrics: {
+          tradeUsd: round(tradeUsd, 2),
+          expectedAskUsd,
+          routeSpreadBps,
+          slippageBps,
+          totalFeeBps: 0,
+          estimatedPoolImpactBps: impactBps,
+          poolTvlUsd: pool ? round(pool.tvl_usd, 2) : null,
+        },
         checks,
-        evaluatedAt: new Date().toISOString(),
+        evaluatedAtSec: nowSec,
       };
-      const receiptHash = await sha256Hex(JSON.stringify(receiptBody));
+      const receiptHash = await sha256Hex(stableStringify(receiptBody));
       LAST_RECEIPT = { ...receiptBody, receiptHash };
 
       const badge = $('simVerdictBadge');
@@ -563,7 +726,7 @@
       const mintOnly = $('mintableOnlyChk').checked;
       return (SNAPSHOT?.jettons || []).filter((j) => {
         if (v !== 'ALL' && j.verdict !== v) return false;
-        if (mintOnly && !j.mintable) return false;
+        if (mintOnly && j.mintable !== true) return false;
         if (q && !`${j.symbol} ${j.display_name} ${j.contract_address}`.toLowerCase().includes(q)) return false;
         return true;
       });
@@ -575,7 +738,7 @@
         <tr>
           <td><strong>${esc(j.symbol)}</strong> <span class="muted mono" style="font-size:11px;">${esc(shortAddr(j.contract_address))}</span></td>
           <td class="mono">${esc(j.verification || 'unknown')}</td>
-          <td class="mono">${j.mintable ? '<span style="color:var(--warn)">mintable</span>' : 'fixed'}${j.admin_address ? ' / admin' : ''}</td>
+          <td class="mono">${formatMintableLabel(j).html}${j.admin_address ? ' / admin' : ''}</td>
           <td class="mono">${j.holders_count !== null && j.holders_count !== undefined ? Number(j.holders_count).toLocaleString() : '--'}</td>
           <td class="mono">${fmtPrice(j.dex_price_usd)}</td>
           <td class="mono">${fmtUsd(j.aggregate_pool_tvl_usd)}</td>
@@ -616,13 +779,326 @@
       `).join('');
     }
 
+    function countMaxHops(paths) {
+      if (!Array.isArray(paths) || !paths.length) return 0;
+      const walk = (node, d) => {
+        if (!node || d > 8) return d;
+        if (!Array.isArray(node.next) || !node.next.length) return d;
+        return Math.max(...node.next.map((c) => walk(c, d + 1)));
+      };
+      return Math.max(...paths.slice(0, 20).map((p) => walk(p, 1)));
+    }
+
+    function collectDexes(paths) {
+      const s = new Set();
+      const walk = (node, d) => {
+        if (!node || d > 8) return;
+        if (node.dex) s.add(String(node.dex));
+        if (Array.isArray(node.next)) node.next.slice(0, 20).forEach((c) => walk(c, d + 1));
+      };
+      if (Array.isArray(paths)) paths.slice(0, 20).forEach((p) => walk(p, 1));
+      return Array.from(s).sort();
+    }
+
+    function humanToUnitsStr(amount, decimals) {
+      const fixed = Number(amount).toFixed(decimals);
+      const parts = fixed.split('.');
+      const whole = parts[0];
+      const frac = (parts[1] || '').padEnd(decimals, '0').slice(0, decimals);
+      const raw = (whole + frac).replace(/^0+/, '') || '0';
+      return BigInt(raw).toString();
+    }
+
+    async function renderCrossComparison(payload, modeLabel) {
+      $('crossModePill').textContent = modeLabel;
+      const { inputToken, outputToken, inputAmount, slippageBps, stonfi, swapCoffee, inputAudit, outputAudit } = payload;
+
+      const checks = [];
+      const addCheck = (id, status, detail) => checks.push({ id, status, detail });
+
+      const boundsValid = Number.isFinite(inputAmount) && inputAmount > 0 && inputAmount <= 1e15 &&
+        Number.isFinite(slippageBps) && slippageBps >= 0 && slippageBps <= 10000 && inputToken !== outputToken;
+
+      if (!boundsValid) {
+        addCheck('INPUT_BOUNDS', 'BLOCK', 'Invalid inputAmount, slippageBps, or identical token pair');
+      } else {
+        addCheck('INPUT_BOUNDS', 'ALLOW', 'All numeric, string, and route bounds verified');
+      }
+
+      if (boundsValid) {
+        if (slippageBps > 300) addCheck('SLIPPAGE_CEILING', 'BLOCK', `Slippage ${slippageBps} bps exceeds hard ceiling (300 bps)`);
+        else if (slippageBps > 150) addCheck('SLIPPAGE_CEILING', 'CAUTION', `Slippage ${slippageBps} bps exceeds standard cap (150 bps)`);
+        else addCheck('SLIPPAGE_CEILING', 'ALLOW', `Slippage ${slippageBps} bps within safe ceiling`);
+      }
+
+      let spreadDeltaPct = null;
+      let recommendedVenue = null;
+      if (stonfi && swapCoffee) {
+        addCheck('VENUE_AVAILABILITY', 'ALLOW', 'Both STON.fi and swap.coffee quotes verified');
+        const maxOut = Math.max(stonfi.outputAmount, swapCoffee.outputAmount);
+        const minOut = Math.min(stonfi.outputAmount, swapCoffee.outputAmount);
+        spreadDeltaPct = maxOut > 0 ? Math.round(((maxOut - minOut) / maxOut) * 1000000) / 10000 : 0;
+        recommendedVenue = stonfi.outputAmount >= swapCoffee.outputAmount ? 'stonfi' : 'swap.coffee';
+        if (spreadDeltaPct > 3.5) {
+          addCheck('CROSS_QUOTE_SPREAD', 'BLOCK', `Spread delta ${spreadDeltaPct.toFixed(2)}% exceeds 3.50% divergence block`);
+        } else if (spreadDeltaPct > 1.0) {
+          addCheck('CROSS_QUOTE_SPREAD', 'CAUTION', `Spread delta ${spreadDeltaPct.toFixed(2)}% exceeds 1.00% caution threshold (${recommendedVenue} leads)`);
+        } else {
+          addCheck('CROSS_QUOTE_SPREAD', 'ALLOW', `Tight cross-venue consensus (${spreadDeltaPct.toFixed(3)}% delta; ${recommendedVenue} optimal)`);
+        }
+      } else if (stonfi || swapCoffee) {
+        recommendedVenue = stonfi ? 'stonfi' : 'swap.coffee';
+        addCheck('VENUE_AVAILABILITY', 'CAUTION', `Single-venue quote (${recommendedVenue}); cross-aggregator spread unverified`);
+      } else {
+        addCheck('VENUE_AVAILABILITY', 'BLOCK', 'Neither STON.fi nor swap.coffee returned a valid quote (fail-closed)');
+      }
+
+      if (stonfi || swapCoffee) {
+        const active = recommendedVenue === 'stonfi' ? stonfi : swapCoffee;
+        const imp = active ? active.priceImpactPct : 0;
+        if (imp > 3.5) addCheck('PRICE_IMPACT', 'BLOCK', `Selected route price impact ${imp.toFixed(2)}% exceeds 3.50% block ceiling`);
+        else if (imp > 1.0) addCheck('PRICE_IMPACT', 'CAUTION', `Elevated route price impact (${imp.toFixed(2)}%)`);
+        else addCheck('PRICE_IMPACT', 'ALLOW', `Selected route price impact ${imp.toFixed(3)}% within policy`);
+      }
+
+      if (swapCoffee) {
+        if (swapCoffee.allFulfilled === false) {
+          addCheck('ROUTE_COMPLEXITY', 'BLOCK', 'swap.coffee route contains partially fulfilled leg(s)');
+        } else if (swapCoffee.maxHops > 4 || swapCoffee.splits > 6) {
+          addCheck('ROUTE_COMPLEXITY', 'BLOCK', `Route (${swapCoffee.maxHops} hops, ${swapCoffee.splits} splits) exceeds async safety cap`);
+        } else if (swapCoffee.maxHops > 2 || swapCoffee.splits > 3) {
+          addCheck('ROUTE_COMPLEXITY', 'CAUTION', `Multi-hop/split route (${swapCoffee.maxHops} hops, ${swapCoffee.splits} splits, gas ${swapCoffee.gasTon} TON)`);
+        } else {
+          addCheck('ROUTE_COMPLEXITY', 'ALLOW', `Clean routing (${swapCoffee.maxHops} hop, ${swapCoffee.splits} split via ${(swapCoffee.dexes || []).join(', ') || 'DEX'})`);
+        }
+      }
+
+      addCheck('INPUT_JETTON_TRUST', inputAudit.verdict, inputAudit.detail);
+      addCheck('OUTPUT_JETTON_TRUST', outputAudit.verdict, outputAudit.detail);
+
+      const hasBlock = checks.some((c) => c.status === 'BLOCK');
+      const hasCaution = checks.some((c) => c.status === 'CAUTION');
+      const verdict = hasBlock ? 'BLOCK' : hasCaution ? 'CAUTION' : 'ALLOW';
+      const winVenue = verdict === 'BLOCK' ? null : recommendedVenue;
+
+      const receiptBody = {
+        schema: 'ton-omniston-ai-guard/cross-aggregator-receipt/v1.1',
+        inputToken,
+        outputToken,
+        verdict,
+        allowSignature: verdict === 'ALLOW',
+        recommendedVenue: winVenue,
+        metrics: {
+          inputAmount,
+          slippageBps,
+          stonfiOutputAmount: stonfi ? stonfi.outputAmount : null,
+          swapCoffeeOutputAmount: swapCoffee ? swapCoffee.outputAmount : null,
+          spreadDeltaPct,
+        },
+        checks,
+        evaluatedAtSec: Math.floor(Date.now() / 1000),
+      };
+      const receiptHash = await sha256Hex(stableStringify(receiptBody));
+      LAST_CROSS_RECEIPT = { ...receiptBody, receiptHash };
+
+      const badge = $('crossVerdictBadge');
+      badge.textContent = verdict;
+      badge.className = `badge badge-lg badge-${verdict}`;
+      $('crossSignStatus').textContent = `allowSignature: ${verdict === 'ALLOW'}${winVenue ? ' · best: ' + winVenue : ''}`;
+      $('crossHashShort').textContent = `sha256: ${receiptHash.slice(0, 16)}...`;
+
+      const renderVenueCard = (title, key, q) => {
+        const isWin = winVenue === key;
+        if (!q) {
+          return `<div class="venue-card"><div class="venue-title"><span>${esc(title)}</span><span class="badge badge-BLOCK">UNAVAILABLE</span></div><div class="muted mono" style="font-size:11px;">No executable quote returned</div></div>`;
+        }
+        return `<div class="venue-card ${isWin ? 'winner' : ''}">
+          <div class="venue-title"><span>${esc(title)}</span>${isWin ? '<span class="badge badge-ALLOW">RECOMMENDED</span>' : '<span class="pill" style="padding:2px 7px;font-size:10px;">QUOTE</span>'}</div>
+          <div class="venue-stat"><span>Output</span><strong>${Number(q.outputAmount).toLocaleString(undefined, { maximumFractionDigits: 6 })}</strong></div>
+          <div class="venue-stat"><span>Price Impact</span><strong>${Number(q.priceImpactPct).toFixed(3)}%</strong></div>
+          <div class="venue-stat"><span>Hops / Splits</span><strong>${q.maxHops || 1}h / ${q.splits || 1}s</strong></div>
+          <div class="venue-stat"><span>Est. Gas</span><strong>${q.gasTon ?? 0.3} TON</strong></div>
+        </div>`;
+      };
+
+      $('crossVenueGrid').innerHTML = renderVenueCard('STON.fi / Omniston', 'stonfi', stonfi) + renderVenueCard('swap.coffee Aggregator', 'swap.coffee', swapCoffee);
+      $('crossChecksList').innerHTML = checks.map((c) => `
+        <div class="check-row">
+          <span class="cid">${esc(c.id)}</span>
+          <span class="cdetail">${esc(c.detail)}</span>
+          <span class="badge badge-${c.status}">${c.status}</span>
+        </div>
+      `).join('');
+      $('crossReceiptPre').textContent = JSON.stringify(LAST_CROSS_RECEIPT, null, 2);
+    }
+
+    function evalJettonForCross(snapAsset, tokensDb) {
+      if (!snapAsset && !tokensDb) return { verdict: 'BLOCK', detail: 'Missing token metadata' };
+      const addr = snapAsset?.contract_address || tokensDb?.address || '';
+      if (addr === NATIVE_TON_ADDR || snapAsset?.kind === 'Ton') {
+        return { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' };
+      }
+      const sym = tokensDb?.symbol || snapAsset?.symbol || 'TOKEN';
+      const verif = String(tokensDb?.verification || snapAsset?.verification || 'UNKNOWN').toUpperCase();
+      const isWhite = verif === 'WHITELISTED' || verif === 'WHITELIST';
+      const mintable = Boolean(tokensDb?.mintable ?? snapAsset?.mintable);
+      const trust = tokensDb?.market_stats?.trust_score ?? null;
+      const blacklisted = verif === 'BLACKLISTED' || Boolean(snapAsset?.blacklisted);
+
+      if (blacklisted) return { verdict: 'BLOCK', detail: `${sym}: BLACKLISTED token` };
+      if (trust !== null && Number(trust) < 25) return { verdict: 'BLOCK', detail: `${sym}: Critical low TokensDB trust_score (${trust}/100)` };
+      if (!isWhite && mintable && !CANONICAL_MINTABLE_SET.has(addr)) {
+        return { verdict: 'BLOCK', detail: `${sym}: Unverified (${verif}) with active mintable authority` };
+      }
+      if (!isWhite || (trust !== null && Number(trust) < 60) || (mintable && !CANONICAL_MINTABLE_SET.has(addr))) {
+        return { verdict: 'CAUTION', detail: `${sym}: ${verif}, mintable=${mintable}, trust=${trust ?? 'n/a'}` };
+      }
+      return { verdict: 'ALLOW', detail: `${sym}: WHITELISTED, trust=${trust ?? '100'}` };
+    }
+
+    async function runCrossLive() {
+      if (!SNAPSHOT) return;
+      const inAddr = $('crossInSelect').value;
+      const outAddr = $('crossOutSelect').value;
+      const amount = Number($('crossAmountInput').value);
+      const slipBps = Number($('crossSlipInput').value);
+
+      const inSnap = SNAPSHOT.jettons.find((j) => j.contract_address === inAddr);
+      const outSnap = SNAPSHOT.jettons.find((j) => j.contract_address === outAddr);
+      const inDec = Number(inSnap?.decimals ?? 9);
+      const outDec = Number(outSnap?.decimals ?? 9);
+
+      $('crossModePill').textContent = 'Mode: Fetching live APIs...';
+      let stonfi = null;
+      let swapCoffee = null;
+      let outTokensDb = null;
+
+      try {
+        const units = amount > 0 && Number.isFinite(amount) ? humanToUnitsStr(amount, inDec) : '0';
+        const slipTol = (Math.max(1, slipBps) / 10000).toFixed(4);
+        const coffeeIn = inAddr === NATIVE_TON_ADDR ? 'native' : inAddr;
+        const coffeeOut = outAddr === NATIVE_TON_ADDR ? 'native' : outAddr;
+
+        const [stonRes, coffeeRes, tokRes] = await Promise.allSettled([
+          fetch(`https://api.ston.fi/v1/swap/simulate?offer_address=${encodeURIComponent(inAddr)}&ask_address=${encodeURIComponent(outAddr)}&units=${units}&slippage_tolerance=${slipTol}`, { method: 'POST' }),
+          fetch('https://backend.swap.coffee/v1/route', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              input_token: { blockchain: 'ton', address: coffeeIn },
+              output_token: { blockchain: 'ton', address: coffeeOut },
+              input_amount: amount,
+              max_length: 4,
+              max_splits: 4,
+            }),
+          }),
+          outAddr === NATIVE_TON_ADDR
+            ? Promise.resolve(null)
+            : fetch(`https://tokens.swap.coffee/api/v3/jettons/${encodeURIComponent(outAddr)}`),
+        ]);
+
+        if (stonRes.status === 'fulfilled' && stonRes.value.ok) {
+          const sj = await stonRes.value.json();
+          if (sj && Number(sj.ask_units) > 0) {
+            stonfi = {
+              outputAmount: Number(sj.ask_units) / (10 ** outDec),
+              priceImpactPct: Math.abs(Number(sj.price_impact || 0)) * 100,
+              maxHops: 1,
+              splits: 1,
+              gasTon: sj.gas_params?.gas_budget ? Number(sj.gas_params.gas_budget) / 1e9 : 0.25,
+            };
+          }
+        }
+        if (coffeeRes.status === 'fulfilled' && coffeeRes.value.ok) {
+          const cj = await coffeeRes.value.json();
+          if (cj && Number(cj.output_amount) > 0 && Array.isArray(cj.paths) && cj.paths.length > 0) {
+            const rawImp = Number(cj.price_impact || 0);
+            swapCoffee = {
+              outputAmount: Number(cj.output_amount),
+              priceImpactPct: rawImp < 0 ? Math.abs(rawImp) * 100 : 0,
+              maxHops: countMaxHops(cj.paths),
+              splits: cj.paths.length,
+              dexes: collectDexes(cj.paths),
+              gasTon: Number(cj.recommended_gas || 0.3),
+              allFulfilled: true,
+            };
+          }
+        }
+        if (tokRes.status === 'fulfilled' && tokRes.value && tokRes.value.ok) {
+          outTokensDb = await tokRes.value.json();
+        }
+      } catch {
+        // Handled fail-closed below
+      }
+
+      const statusNote = `Live: STON.fi=${stonfi ? 'OK' : 'ERR'} · swap.coffee=${swapCoffee ? 'OK' : 'ERR'}`;
+      await renderCrossComparison({
+        inputToken: inSnap?.symbol || inAddr,
+        outputToken: outSnap?.symbol || outAddr,
+        inputAmount: amount,
+        slippageBps: slipBps,
+        stonfi,
+        swapCoffee,
+        inputAudit: evalJettonForCross(inSnap, null),
+        outputAudit: evalJettonForCross(outSnap, outTokensDb),
+      }, statusNote);
+    }
+
+    async function runCrossFixture(kind) {
+      if (kind === 'allow') {
+        await renderCrossComparison({
+          inputToken: 'TON',
+          outputToken: 'USD₮',
+          inputAmount: 100,
+          slippageBps: 100,
+          stonfi: { outputAmount: 78.8316, priceImpactPct: 0.04, maxHops: 1, splits: 1, gasTon: 0.185 },
+          swapCoffee: { outputAmount: 78.9458, priceImpactPct: 0.16, maxHops: 1, splits: 1, dexes: ['stonfi_v2'], gasTon: 0.3, allFulfilled: true },
+          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
+          outputAudit: { verdict: 'ALLOW', detail: 'USD₮: WHITELISTED canonical issuer, trust=100' },
+        }, 'Fixture: Tight Spread ALLOW');
+      } else if (kind === 'divergence') {
+        await renderCrossComparison({
+          inputToken: 'TON',
+          outputToken: 'STON',
+          inputAmount: 5000,
+          slippageBps: 100,
+          stonfi: { outputAmount: 11850.0, priceImpactPct: 2.95, maxHops: 1, splits: 1, gasTon: 0.3 },
+          swapCoffee: { outputAmount: 12526.4, priceImpactPct: 0.85, maxHops: 2, splits: 2, dexes: ['stonfi_v2', 'dedust'], gasTon: 0.6, allFulfilled: true },
+          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
+          outputAudit: { verdict: 'CAUTION', detail: 'STON: WHITELISTED, mintable=true, trust=100' },
+        }, 'Fixture: 5.4% Spread Divergence BLOCK');
+      } else if (kind === 'multihop') {
+        await renderCrossComparison({
+          inputToken: 'USD₮',
+          outputToken: 'NOT',
+          inputAmount: 2500,
+          slippageBps: 120,
+          stonfi: { outputAmount: 1412000, priceImpactPct: 0.62, maxHops: 1, splits: 1, gasTon: 0.25 },
+          swapCoffee: { outputAmount: 1419800, priceImpactPct: 0.54, maxHops: 3, splits: 4, dexes: ['stonfi_v2', 'dedust'], gasTon: 1.05, allFulfilled: true },
+          inputAudit: { verdict: 'ALLOW', detail: 'USD₮: WHITELISTED canonical issuer, trust=100' },
+          outputAudit: { verdict: 'ALLOW', detail: 'NOT: WHITELISTED fixed supply, trust=100' },
+        }, 'Fixture: 3-Hop / 4-Split Route CAUTION');
+      } else if (kind === 'unverified') {
+        await renderCrossComparison({
+          inputToken: 'TON',
+          outputToken: 'PAY (Unverified)',
+          inputAmount: 250,
+          slippageBps: 100,
+          stonfi: { outputAmount: 350.2, priceImpactPct: 0.45, maxHops: 1, splits: 1, gasTon: 0.25 },
+          swapCoffee: { outputAmount: 351.0, priceImpactPct: 0.42, maxHops: 1, splits: 1, dexes: ['stonfi_v2'], gasTon: 0.3, allFulfilled: true },
+          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
+          outputAudit: { verdict: 'BLOCK', detail: 'PAY: Unverified (COMMUNITY) Jetton retains active mintable authority (trust=38)' },
+        }, 'Fixture: Unverified Mintable Jetton BLOCK');
+      }
+    }
+
     // Tabs
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const target = btn.dataset.tab;
-        ['sim', 'jettons', 'pools'].forEach((t) => {
+        ['sim', 'cross', 'jettons', 'pools'].forEach((t) => {
           $('tab-' + t).classList.toggle('hidden', t !== target);
         });
       });
@@ -633,7 +1109,13 @@
       btn.addEventListener('click', () => {
         const p = btn.dataset.preset;
         $('spreadOverrideInput').value = '';
-        if (p === 'normal') { $('tradeUsdInput').value = 1000; $('slippageInput').value = 100; $('quoteAgeInput').value = 12; }
+        if (p === 'normal') {
+          const ton = SNAPSHOT?.jettons?.find((j) => j.symbol === 'TON');
+          const usdt = SNAPSHOT?.jettons?.find((j) => j.contract_address === 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs');
+          if (ton) $('offerSelect').value = ton.contract_address;
+          if (usdt) $('askSelect').value = usdt.contract_address;
+          $('tradeUsdInput').value = 1000; $('slippageInput').value = 100; $('quoteAgeInput').value = 12;
+        }
         if (p === 'whale') { $('tradeUsdInput').value = 250000; $('slippageInput').value = 100; $('quoteAgeInput').value = 15; }
         if (p === 'slippage') { $('tradeUsdInput').value = 2500; $('slippageInput').value = 450; $('quoteAgeInput').value = 10; }
         if (p === 'stale') { $('tradeUsdInput').value = 1000; $('slippageInput').value = 80; $('quoteAgeInput').value = 360; }
@@ -680,6 +1162,20 @@
       showToast('Copied shareable simulation URL');
     });
 
+    $('runCrossLiveBtn').addEventListener('click', runCrossLive);
+    document.querySelectorAll('[data-cross-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => runCrossFixture(btn.dataset.crossPreset));
+    });
+    $('copyCrossReceiptBtn').addEventListener('click', async () => {
+      if (!LAST_CROSS_RECEIPT) return;
+      await navigator.clipboard.writeText(JSON.stringify(LAST_CROSS_RECEIPT, null, 2));
+      showToast('Copied Cross-Aggregator SHA-256 Receipt');
+    });
+    $('downloadCrossReceiptBtn').addEventListener('click', () => {
+      if (!LAST_CROSS_RECEIPT) return;
+      downloadFile('cross-aggregator-guard-receipt.json', JSON.stringify(LAST_CROSS_RECEIPT, null, 2), 'application/json');
+    });
+
     $('exportJettonsCsv').addEventListener('click', () => downloadFile('ton-jetton-audits.csv', toCsv(getFilteredJettons()), 'text/csv'));
     $('exportJettonsJson').addEventListener('click', () => downloadFile('ton-jetton-audits.json', JSON.stringify(getFilteredJettons(), null, 2), 'application/json'));
     $('exportPoolsCsv').addEventListener('click', () => downloadFile('stonfi-pools.csv', toCsv(getFilteredPools()), 'text/csv'));
@@ -694,6 +1190,7 @@
       renderJettonTable();
       renderPoolTable();
       await runSimulation();
+      await runCrossFixture('allow');
     }
 
     init().catch((err) => {

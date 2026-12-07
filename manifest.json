@@ -1,0 +1,55 @@
+{
+  "manifest_version": "0.2",
+  "name": "ton-omniston-ai-guard-mcp",
+  "display_name": "TON Omniston AI Guard MCP",
+  "version": "1.0.0",
+  "description": "Pre-signature STON.fi Omniston RFQ risk guard and TON Jetton/pool audit MCP server.",
+  "author": {
+    "name": "xgbtxy",
+    "url": "https://github.com/xgbtxy"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xgbtxy/ton-omniston-ai-guard"
+  },
+  "homepage": "https://xgbtxy.github.io/ton-omniston-ai-guard/",
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "bin/mcp-server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/bin/mcp-server.mjs"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "ton_jetton_risk_audit",
+      "description": "Audit a TON Jetton by symbol or contract address for mintable/admin authority, blacklist/deprecation flags, holder concentration, and oracle price divergence."
+    },
+    {
+      "name": "stonfi_pool_depth_scan",
+      "description": "Scan STON.fi liquidity pools by token symbol/address or rank top pools by TVL/24h volume with constant-product price impact bps for a given trade USD size."
+    },
+    {
+      "name": "omniston_quote_guard",
+      "description": "Evaluate an @ston-fi/omniston-sdk RFQ Quote object against pre-signature guardrails and return deterministic SAFE/WARN/BLOCK + SHA-256 receipt."
+    },
+    {
+      "name": "ton_swap_redline_check",
+      "description": "Run an end-to-end pre-swap redline check for a TON/Jetton swap pair with USD trade size and slippage tolerance against live STON.fi pool depth and Jetton audits."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
+}

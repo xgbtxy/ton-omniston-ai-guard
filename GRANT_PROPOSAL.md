@@ -4,6 +4,7 @@
 - **Project Name**: `TON Omniston AI Guard`
 - **Repository (MIT Open Source)**: `https://github.com/xgbtxy/ton-omniston-ai-guard`
 - **Live Interactive Terminal**: `https://xgbtxy.github.io/ton-omniston-ai-guard/`
+- **Official MCP Registry (Verified Live)**: `https://registry.modelcontextprotocol.io/v0.1/servers?search=ton-omniston-ai-guard` (`io.github.xgbtxy/ton-omniston-ai-guard`, `.mcpb` bundle)
 - **Total Grant Request**: **$8,500 USDT (on TON)** across 3 verifiable milestones
 - **License & IP**: 100% MIT Open Source (team retains IP; public good for all STON.fi / Omniston integrators)
 

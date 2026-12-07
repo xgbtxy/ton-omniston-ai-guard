@@ -4,6 +4,7 @@ Zero-dependency **Node 20 ESM** pre-signature risk guardrail, TON Jetton authori
 
 - **Live Terminal**: [https://xgbtxy.github.io/ton-omniston-ai-guard/](https://xgbtxy.github.io/ton-omniston-ai-guard/)
 - **Live Data Snapshot**: [docs/data/snapshot.json](https://xgbtxy.github.io/ton-omniston-ai-guard/data/snapshot.json) (refreshed daily at `06:15 UTC` via GitHub Actions)
+- **Official MCP Registry**: [io.github.xgbtxy/ton-omniston-ai-guard](https://registry.modelcontextprotocol.io/v0.1/servers?search=ton-omniston-ai-guard) (`.mcpb` desktop bundle)
 - **Grant Proposal**: [GRANT_PROPOSAL.md](./GRANT_PROPOSAL.md) (prepared for the STON.fi Grant Program)
 - **License**: MIT
 

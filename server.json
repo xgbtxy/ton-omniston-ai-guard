@@ -1,17 +1,20 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.xgbtxy/ton-omniston-ai-guard",
+  "title": "TON Omniston AI Guard MCP",
   "description": "Pre-signature STON.fi Omniston RFQ risk guard and TON Jetton/pool audit MCP server.",
   "version": "1.0.0",
+  "websiteUrl": "https://xgbtxy.github.io/ton-omniston-ai-guard/",
   "repository": {
     "url": "https://github.com/xgbtxy/ton-omniston-ai-guard",
     "source": "github"
   },
   "packages": [
     {
-      "registryType": "npm",
-      "identifier": "github:xgbtxy/ton-omniston-ai-guard",
+      "registryType": "mcpb",
+      "identifier": "https://github.com/xgbtxy/ton-omniston-ai-guard/releases/download/v1.0.0/ton-omniston-ai-guard-mcp.mcpb",
       "version": "1.0.0",
+      "fileSha256": "a2854c7c99ba63cc83c5f2b216b8c8748ba8ba6c80ae57c72a34a57abfb98479",
       "transport": {
         "type": "stdio"
       }

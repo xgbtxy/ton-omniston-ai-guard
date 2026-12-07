@@ -38,28 +38,36 @@ Add to Claude Desktop, Cursor, Windsurf, or any MCP-compatible AI agent client:
 }
 ```
 
-### Exposed MCP Tools (4)
+### Exposed MCP Tools (5)
 
 1. `ton_jetton_risk_audit` — Audits any TON Jetton by symbol or `EQ...` contract address for `mintable` flag, active admin authority, blacklist/deprecation status, holder concentration, and DEX vs. oracle price divergence.
 2. `stonfi_pool_depth_scan` — Scans STON.fi pools by token or ranks top pools by TVL, 24h volume, or constant-product price impact (bps) for a target USD trade size.
 3. `omniston_quote_guard` — Evaluates an `@ston-fi/omniston-sdk` (`v1beta8` & legacy) RFQ `Quote` object (`bidAssetAddress`, `askAssetAddress`, `bidUnits`, `askUnits`, `protocolFeeUnits`, `integratorFeeUnits`, `integratorFeePips`, `referrerFeeUnits`, `quoteTimestamp`, `tradeStartDeadline`, `slippageBps`) with fail-closed unknown-Jetton protection, automatic live TonAPI v2 lookup for off-snapshot assets, cross-decimal fee verification, and deterministic `SAFE` / `WARN` / `BLOCK` + canonical SHA-256 audit receipt.
 4. `ton_swap_redline_check` — End-to-end pre-swap redline check (`offerToken`, `askToken`, `amountUsd`, `slippageBps`) combining live Jetton audits and STON.fi pool depth.
+5. `compare_ton_aggregators` — Cross-compares a candidate TON Jetton swap across **STON.fi Omniston / Router** and **swap.coffee Aggregator + TokensDB v3** (`backend.swap.coffee/v1/route` + `tokens.swap.coffee/api/v3/jettons/{address}`), checking route hops/splits, price impact %, spread delta %, TokensDB `trust_score`, mint/admin/honeypot redlines, and max-slippage ceiling with a deterministic `ALLOW` / `CAUTION` / `BLOCK` verdict + canonical SHA-256 audit receipt.
 
-## Programmatic Usage (ESM)
+## CLI & Programmatic Usage (ESM)
+
+```bash
+# Live cross-aggregator quote verification (STON.fi vs swap.coffee + TokensDB v3)
+npx -y github:xgbtxy/ton-omniston-ai-guard compare --from TON --to USDT --amount 100 --slippage-bps 100
+```
 
 ```js
-import { evaluateOmnistonQuote, auditJetton, analyzePoolDepth } from './src/guard.mjs';
+import { evaluateOmnistonQuote } from './src/guard.mjs';
+import { compareTonAggregators } from './src/swapCoffeeGuard.mjs';
 
-const evaluation = evaluateOmnistonQuote(omnistonSdkQuote, {
-  bidAsset,
-  askAsset,
-  pool,
+const crossCheck = await compareTonAggregators({
+  inputToken: 'TON',
+  outputToken: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+  inputAmount: 100,
+  slippageBps: 100,
 });
 
-if (!evaluation.allowSignature) {
-  throw new Error(`Blocked by pre-signature guard: ${evaluation.reasons.join('; ')}`);
+if (!crossCheck.allowSignature) {
+  throw new Error(`Blocked (${crossCheck.verdict}): ${crossCheck.reasons.join('; ')}`);
 }
-// evaluation.receipt.receiptHash -> deterministic 64-char SHA-256 audit receipt
+// crossCheck.receipt.receiptHash -> deterministic 64-char SHA-256 audit receipt
 ```
 
 ## Architecture & Guardrail Redlines

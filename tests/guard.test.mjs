@@ -26,9 +26,11 @@ const SNAPSHOT = JSON.parse(readFileSync(resolve(ROOT, 'docs', 'data', 'snapshot
 test('node --check passes on all source, script, bin, and test modules', () => {
   const files = [
     'src/guard.mjs',
+    'src/swapCoffeeGuard.mjs',
     'scripts/refresh-snapshot.mjs',
     'bin/mcp-server.mjs',
     'tests/guard.test.mjs',
+    'tests/swapCoffeeGuard.test.mjs',
   ];
   for (const rel of files) {
     execFileSync(process.execPath, ['--check', resolve(ROOT, rel)], { stdio: 'pipe' });

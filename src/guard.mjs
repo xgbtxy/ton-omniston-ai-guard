@@ -42,11 +42,28 @@ function round(v, decimals = 2) {
   return Math.round(v * f) / f;
 }
 
-function stableStringify(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+function stableStringify(value, seen = new WeakSet()) {
+  if (value === null) return 'null';
+  const t = typeof value;
+  if (t === 'bigint') return JSON.stringify(value.toString());
+  if (t === 'number') {
+    if (!Number.isFinite(value)) return 'null';
+    return Object.is(value, -0) ? '0' : JSON.stringify(value);
+  }
+  if (t !== 'object') return JSON.stringify(value);
+  if (seen.has(value)) throw new TypeError('Circular structure in receipt payload');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((el) => (el === undefined || typeof el === 'function' || typeof el === 'symbol' ? 'null' : stableStringify(el, seen))).join(',')}]`;
+    }
+    const keys = Object.keys(value)
+      .filter((k) => value[k] !== undefined && typeof value[k] !== 'function' && typeof value[k] !== 'symbol')
+      .sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k], seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 export function computeReceiptHash(payload) {
@@ -98,10 +115,22 @@ export function auditJetton(asset, policyOverrides = {}) {
   const verification = asset.verification || (asset.community ? 'none' : 'unknown');
   const mintable = asset.mintable === true;
   const adminAddress = asset.admin_address || asset.admin?.address || null;
-  const hasActiveAdmin = Boolean(adminAddress && !/^0:0{64}$/i.test(adminAddress));
+  const NULL_TON_ADMINS = new Set([
+    NATIVE_TON_ADDRESS,
+    'UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ',
+  ]);
+  const hasActiveAdmin = Boolean(
+    adminAddress &&
+    !/^(?:0:)?0{64}$/i.test(String(adminAddress).trim()) &&
+    !NULL_TON_ADMINS.has(String(adminAddress).trim()),
+  );
   const isCanonicalMintable = CANONICAL_MINTABLE_ALLOWLIST.has(address);
-  const holdersCount = asset.holders_count !== undefined && asset.holders_count !== null
-    ? toNum(asset.holders_count, -1)
+  const rawHolders = asset.holders_count !== undefined && asset.holders_count !== null
+    ? Number(asset.holders_count)
+    : null;
+  const invalidHolders = rawHolders !== null && (!Number.isFinite(rawHolders) || rawHolders < 0);
+  const holdersCount = rawHolders !== null && Number.isFinite(rawHolders) && rawHolders >= 0
+    ? rawHolders
     : -1;
 
   const dexPrice = toNum(asset.dex_price_usd ?? asset.dex_usd_price, 0);
@@ -152,7 +181,10 @@ export function auditJetton(asset, policyOverrides = {}) {
     flags.push('UNVERIFIED_COMMUNITY_TOKEN');
   }
 
-  if (holdersCount >= 0) {
+  if (invalidHolders) {
+    score += 20;
+    flags.push('INVALID_HOLDERS_METADATA');
+  } else if (holdersCount >= 0) {
     if (holdersCount < policy.minHoldersBlock) {
       score += 45;
       flags.push('EXTREME_LOW_HOLDERS');

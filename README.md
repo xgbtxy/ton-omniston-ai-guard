@@ -2,11 +2,11 @@
 
 [![ton-omniston-ai-guard MCP server](https://glama.ai/mcp/servers/xgbtxy/ton-omniston-ai-guard/badges/score.svg)](https://glama.ai/mcp/servers/xgbtxy/ton-omniston-ai-guard)
 
-Zero-dependency **Node 20 ESM** pre-signature risk guardrail, **STON.fi Omniston vs. swap.coffee** cross-aggregator quote verifier, TON Jetton authority auditor, STON.fi liquidity depth scanner, and **Model Context Protocol (MCP)** server (`v1.1.0`) built for autonomous AI agents trading on TON.
+Zero-dependency **Node 20 ESM** pre-signature risk guardrail, **STON.fi Omniston vs. swap.coffee** cross-aggregator quote verifier, TON Jetton authority auditor, STON.fi liquidity depth scanner, and **Model Context Protocol (MCP)** server (`v1.1.1`) built for autonomous AI agents trading on TON.
 
 - **Live Terminal**: [https://xgbtxy.github.io/ton-omniston-ai-guard/](https://xgbtxy.github.io/ton-omniston-ai-guard/)
 - **Live Data Snapshot**: [docs/data/snapshot.json](https://xgbtxy.github.io/ton-omniston-ai-guard/data/snapshot.json) (refreshed daily at `06:15 UTC` via GitHub Actions)
-- **Official MCP Registry**: [io.github.xgbtxy/ton-omniston-ai-guard](https://registry.modelcontextprotocol.io/v0.1/servers?search=ton-omniston-ai-guard) (`v1.1.0` `.mcpb` desktop bundle)
+- **Official MCP Registry**: [io.github.xgbtxy/ton-omniston-ai-guard](https://registry.modelcontextprotocol.io/v0.1/servers?search=ton-omniston-ai-guard) (`v1.1.1` `.mcpb` desktop bundle)
 - **Glama MCP Directory**: [xgbtxy/ton-omniston-ai-guard](https://glama.ai/mcp/servers/xgbtxy/ton-omniston-ai-guard)
 - **Grant Proposals**: [GRANT_PROPOSAL.md](./GRANT_PROPOSAL.md) (STON.fi) · [SWAP_COFFEE_GRANT_PROPOSAL.md](./SWAP_COFFEE_GRANT_PROPOSAL.md) (swap.coffee)
 - **License**: MIT
@@ -21,7 +21,7 @@ Zero-dependency **Node 20 ESM** pre-signature risk guardrail, **STON.fi Omniston
 | Audited Top TON Jettons | `45` assets (`45/45` on-chain verified via native + TonAPI v2, `43` mintable, `0` unverified mint state) |
 | Jetton Risk Distribution | `26 SAFE` · `14 WARN` · `5 BLOCK` |
 | External Runtime Dependencies | `0` (pure Node.js >= 20 ESM) |
-| Automated Test Suite | `39/39 PASS` (`node --test`: `30` Omniston/Jetton/MCP/receipt-parity + `9` cross-aggregator tests) |
+| Automated Test Suite | `46/46 PASS` (`node --test`: `30` Omniston/Jetton/MCP/receipt-parity + `16` cross-aggregator & adversarial tests) |
 
 ## Quick Start: Run as an MCP Server (Zero Install)
 
@@ -88,7 +88,7 @@ if (!crossCheck.allowSignature) {
 ```bash
 npm run refresh   # Refresh live STON.fi + TonAPI/TonCenter snapshot
 npm run check     # Run node --check across all modules
-npm test          # Run all 39 unit + MCP stdio end-to-end tests
+npm test          # Run all 46 unit + MCP stdio end-to-end tests
 npm run mcp       # Start stdio MCP server
 ```
 ## Related Live AI Cost & x402 Tools

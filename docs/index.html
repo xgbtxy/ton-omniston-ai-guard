@@ -169,7 +169,7 @@
       <div class="brand">
         <div class="brand-badge">TON</div>
         <div>
-          <h1>TON Omniston AI Guard <span class="mono muted" style="font-size:13px;">v1.1.0</span></h1>
+          <h1>TON Omniston AI Guard <span class="mono muted" style="font-size:13px;">v1.1.1</span></h1>
           <p>Pre-Signature STON.fi Omniston &amp; swap.coffee Cross-Aggregator Guardrail, TON Jetton Auditor &amp; Pool Depth Terminal</p>
         </div>
       </div>
@@ -417,6 +417,51 @@
     let LAST_RECEIPT = null;
     let LAST_CROSS_RECEIPT = null;
     const NATIVE_TON_ADDR = 'EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c';
+    const SWAP_COFFEE_NATIVE_RAW = '0:0000000000000000000000000000000000000000000000000000000000000000';
+    const MALICIOUS_LABEL_RE = /\b(honeypot|scam|rug|rugpull|exploit|drainer|phishing|malicious|fake|blacklist|blacklisted|freeze|frozen)\b/i;
+
+    function crc16Ccitt(bytes) {
+      let crc = 0;
+      for (let i = 0; i < bytes.length; i++) {
+        crc ^= bytes[i] << 8;
+        for (let j = 0; j < 8; j++) {
+          crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+        }
+      }
+      return crc;
+    }
+
+    function normalizeTonAddressKey(addr) {
+      if (typeof addr !== 'string') return '';
+      const trimmed = addr.trim();
+      if (!trimmed) return '';
+      const lower = trimmed.toLowerCase();
+      if (lower === 'native' || lower === 'ton' || lower === 'toncoin' || lower === SWAP_COFFEE_NATIVE_RAW) {
+        return SWAP_COFFEE_NATIVE_RAW;
+      }
+      if (/^-?\d+:[0-9a-f]{64}$/i.test(trimmed)) return lower;
+      if ((/^[A-Za-z0-9_-]{48}$/.test(trimmed) || /^[A-Za-z0-9+/]{48}$/.test(trimmed)) && typeof atob === 'function') {
+        try {
+          const bin = atob(trimmed.replace(/-/g, '+').replace(/_/g, '/'));
+          if (bin.length === 36) {
+            const bytes = new Uint8Array(36);
+            for (let i = 0; i < 36; i++) bytes[i] = bin.charCodeAt(i);
+            const expectedCrc = crc16Ccitt(bytes.subarray(0, 34));
+            const actualCrc = (bytes[34] << 8) | bytes[35];
+            if (expectedCrc === actualCrc) {
+              const wc = bytes[1] === 0xff ? -1 : bytes[1];
+              let hex = '';
+              for (let i = 2; i < 34; i++) hex += bytes[i].toString(16).padStart(2, '0');
+              return `${wc}:${hex}`;
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      return trimmed;
+    }
+
     const CANONICAL_MINTABLE_SET = new Set([
       'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
       'EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav',
@@ -425,6 +470,7 @@
       'EQDQ5UUyPHrLcQJlPAczd_fjxn8SLrlNQwolBznxCdSlfQwr',
       'EQA1R_LuQCLHlMgOo1S4G7Y7W1cd0FrAkbA10Zq7rddKxi9k',
     ]);
+    const CANONICAL_MINTABLE_RAW_KEYS = new Set(Array.from(CANONICAL_MINTABLE_SET).map((a) => normalizeTonAddressKey(a)));
 
     const $ = (id) => document.getElementById(id);
     const fmtUsd = (n) => {
@@ -772,125 +818,696 @@
       `).join('');
     }
 
-    function countMaxHops(paths) {
-      if (!Array.isArray(paths) || !paths.length) return 0;
-      const walk = (node, d) => {
-        if (!node || d > 8) return d;
-        if (!Array.isArray(node.next) || !node.next.length) return d;
-        return Math.max(...node.next.map((c) => walk(c, d + 1)));
+    function parseStrictFiniteBrowser(raw, fieldName = 'value') {
+      if (typeof raw === 'number') {
+        if (!Number.isFinite(raw)) return { ok: false, reason: `${fieldName} must be a finite number (got ${String(raw)})` };
+        return { ok: true, value: Object.is(raw, -0) ? 0 : raw };
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+          return { ok: false, reason: `${fieldName} has invalid numeric string "${trimmed.slice(0, 32)}"` };
+        }
+        const num = Number(trimmed);
+        if (!Number.isFinite(num)) return { ok: false, reason: `${fieldName} overflowed finite bounds` };
+        return { ok: true, value: Object.is(num, -0) ? 0 : num };
+      }
+      return { ok: false, reason: `${fieldName} must be a finite number (got ${typeof raw})` };
+    }
+
+    function humanToUnitsStr(amount, decimals = 9) {
+      const parsed = parseStrictFiniteBrowser(amount, 'amount');
+      if (!parsed.ok || parsed.value <= 0 || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+        return null;
+      }
+      const rawStr = typeof amount === 'string' ? amount.trim().replace(/^\+/, '') : String(parsed.value);
+      const [mantissa, expPart = '0'] = rawStr.split(/e/i);
+      const exp = Number(expPart);
+      if (!Number.isInteger(exp) || Math.abs(exp) > 100) return null;
+      const [whole = '0', frac = ''] = mantissa.split('.');
+      const digits = `${whole}${frac}`;
+      if (!/^\d+$/.test(digits)) return null;
+      const shift = decimals + exp - frac.length;
+      const scaled = shift >= 0 ? `${digits}${'0'.repeat(shift)}` : (digits.length + shift > 0 ? digits.slice(0, digits.length + shift) : '0');
+      const normalized = scaled.replace(/^0+/, '') || '0';
+      return normalized === '0' ? null : BigInt(normalized).toString();
+    }
+
+    function atomicUnitsToNumberBrowser(rawUnits, decimals = 9) {
+      if (typeof rawUnits === 'string' && /^\s*\+?\d+\s*$/.test(rawUnits)) {
+        const clean = rawUnits.trim().replace(/^\+/, '').replace(/^0+/, '') || '0';
+        if (clean === '0') return { ok: false, reason: 'atomic units must be > 0' };
+        if (decimals === 0) {
+          const n = Number(clean);
+          return Number.isFinite(n) && n > 0 ? { ok: true, value: n } : { ok: false, reason: 'atomic units overflow' };
+        }
+        const padded = clean.padStart(decimals + 1, '0');
+        const n = Number(`${padded.slice(0, padded.length - decimals)}.${padded.slice(padded.length - decimals)}`);
+        return Number.isFinite(n) && n > 0 ? { ok: true, value: n } : { ok: false, reason: 'atomic units out of bounds' };
+      }
+      const p = parseStrictFiniteBrowser(rawUnits, 'atomicUnits');
+      if (!p.ok || p.value <= 0) return { ok: false, reason: p.reason || 'atomic units must be > 0' };
+      const val = p.value / (10 ** decimals);
+      return Number.isFinite(val) && val > 0 ? { ok: true, value: val } : { ok: false, reason: 'scaled units out of bounds' };
+    }
+
+    function isNativeTonBrowser(addr) {
+      return normalizeTonAddressKey(addr) === SWAP_COFFEE_NATIVE_RAW;
+    }
+
+    function analyzeSwapCoffeePathsBrowser(paths) {
+      const violations = [];
+      if (!Array.isArray(paths) || paths.length === 0 || paths.length > 20) {
+        violations.push(!Array.isArray(paths) ? 'swap.coffee paths must be an array' : paths.length === 0 ? 'swap.coffee paths array is empty (no executable route)' : `swap.coffee paths length (${paths.length}) exceeds MAX_ROUTE_SPLITS (20)`);
+        return { splitCount: Array.isArray(paths) ? paths.length : 0, maxHops: 0, totalLegs: 0, dexes: [], allFulfilled: false, blacklistedIntermediates: [], unverifiedIntermediates: [], violations };
+      }
+      let maxHops = 0;
+      let totalLegs = 0;
+      let allFulfilled = true;
+      const dexSet = new Set();
+      const blacklistedSet = new Set();
+      const unverifiedSet = new Set();
+      const ancestors = new WeakSet();
+
+      const inspectHopTok = (tok) => {
+        if (!tok || typeof tok !== 'object') return;
+        const rawAddr = typeof tok.address === 'object' ? String(tok.address?.address || '') : String(tok.address || '');
+        if (rawAddr && isNativeTonBrowser(rawAddr)) return;
+        const meta = tok.metadata && typeof tok.metadata === 'object' ? tok.metadata : tok;
+        const sym = String(meta.symbol || rawAddr || 'INTERMEDIATE').trim().slice(0, 32);
+        if (sym.toUpperCase() === 'GRAM' && (!rawAddr || isNativeTonBrowser(rawAddr))) return;
+        const verif = String(meta.verification || '').trim().toUpperCase();
+        if (verif === 'BLACKLISTED' || verif === 'BLACKLIST' || meta.blacklisted === true || tok.blacklisted === true) {
+          blacklistedSet.add(sym);
+          return;
+        }
+        if ((verif && verif !== 'WHITELISTED' && verif !== 'WHITELIST') || meta.listed === false) {
+          unverifiedSet.add(`${sym}(${verif || 'UNLISTED'})`);
+        }
       };
-      return Math.max(...paths.slice(0, 20).map((p) => walk(p, 1)));
-    }
 
-    function collectDexes(paths) {
-      const s = new Set();
-      const walk = (node, d) => {
-        if (!node || d > 8) return;
-        if (node.dex) s.add(String(node.dex));
-        if (Array.isArray(node.next)) node.next.slice(0, 20).forEach((c) => walk(c, d + 1));
+      const visit = (node, depth) => {
+        if (!node || typeof node !== 'object' || Array.isArray(node)) { violations.push('Route leg must be a plain object'); return; }
+        if (ancestors.has(node)) { violations.push('Circular reference detected in swap.coffee route paths'); return; }
+        if (depth > 8) { violations.push(`Route hop depth (${depth}) exceeds hard cap (8)`); return; }
+        totalLegs += 1;
+        if (totalLegs > 64) { violations.push(`Total route nodes (${totalLegs}) exceeds MAX_ROUTE_NODES (64)`); return; }
+        if (depth > maxHops) maxHops = depth;
+        if (typeof node.dex === 'string' && node.dex.trim()) dexSet.add(node.dex.trim().slice(0, 48));
+
+        if (!node.swap || typeof node.swap !== 'object' || Array.isArray(node.swap)) {
+          allFulfilled = false;
+          violations.push('Route leg missing swap execution metadata');
+        } else {
+          const sr = typeof node.swap.result === 'string' ? node.swap.result.trim() : '';
+          if (!sr) { allFulfilled = false; violations.push('Route leg missing swap.result fulfillment status'); }
+          else if (sr !== 'fully_fulfilled') { allFulfilled = false; }
+          if (node.swap.input_amount !== undefined) {
+            const li = parseStrictFiniteBrowser(node.swap.input_amount, 'leg.swap.input_amount');
+            if (!li.ok || li.value < 0 || (sr === 'fully_fulfilled' && li.value <= 0)) violations.push(li.reason || 'Non-positive leg input_amount on fulfilled swap');
+          }
+          if (node.swap.output_amount !== undefined) {
+            const lo = parseStrictFiniteBrowser(node.swap.output_amount, 'leg.swap.output_amount');
+            if (!lo.ok || lo.value < 0 || (sr === 'fully_fulfilled' && lo.value <= 0)) violations.push(lo.reason || 'Non-positive leg output_amount on fulfilled swap');
+          }
+        }
+
+        const hasNext = Array.isArray(node.next) && node.next.length > 0;
+        if (depth > 1 && node.input_token) inspectHopTok(node.input_token);
+        if (hasNext && node.output_token) inspectHopTok(node.output_token);
+
+        if (node.next !== undefined && node.next !== null) {
+          if (!Array.isArray(node.next)) { violations.push('Route node.next must be an array'); return; }
+          if (node.next.length > 20) { violations.push(`Nested next fanout (${node.next.length}) exceeds MAX_ROUTE_SPLITS (20)`); return; }
+          ancestors.add(node);
+          try {
+            for (const child of node.next) {
+              visit(child, depth + 1);
+              if (violations.length > 0 && totalLegs > 64) break;
+            }
+          } finally {
+            ancestors.delete(node);
+          }
+        }
       };
-      if (Array.isArray(paths)) paths.slice(0, 20).forEach((p) => walk(p, 1));
-      return Array.from(s).sort();
+
+      for (const root of paths) {
+        visit(root, 1);
+        if (violations.length > 0 && totalLegs > 64) break;
+      }
+      return {
+        splitCount: paths.length,
+        maxHops,
+        totalLegs,
+        dexes: Array.from(dexSet).sort(),
+        allFulfilled,
+        blacklistedIntermediates: Array.from(blacklistedSet).sort(),
+        unverifiedIntermediates: Array.from(unverifiedSet).sort(),
+        violations,
+      };
     }
 
-    function humanToUnitsStr(amount, decimals) {
-      const fixed = Number(amount).toFixed(decimals);
-      const parts = fixed.split('.');
-      const whole = parts[0];
-      const frac = (parts[1] || '').padEnd(decimals, '0').slice(0, decimals);
-      const raw = (whole + frac).replace(/^0+/, '') || '0';
-      return BigInt(raw).toString();
+    const DEFAULT_CROSS_POLICY_BROWSER = Object.freeze({
+      cautionSpreadDeltaPct: 1.0,
+      blockSpreadDeltaPct: 3.5,
+      cautionPriceImpactPct: 1.0,
+      blockPriceImpactPct: 3.5,
+      cautionSlippageBps: 150,
+      blockSlippageBps: 300,
+      cautionMaxHops: 2,
+      blockMaxHops: 4,
+      cautionMaxSplits: 3,
+      blockMaxSplits: 6,
+      cautionTrustScoreMin: 60,
+      blockTrustScoreMin: 25,
+      minHoldersCaution: 250,
+      minHoldersBlock: 30,
+      minTokenTvlUsdCaution: 25000,
+      minTokenTvlUsdBlock: 5000,
+      cautionFeePct: 1.5,
+      blockFeePct: 4.0,
+      maxQuoteAgeSec: 90,
+      blockQuoteAgeSec: 300,
+      maxInputMismatchRatio: 0.001,
+      allowUnverifiedMintable: false,
+      strictDualVenue: false,
+    });
+
+    function sanitizeCrossPolicyBrowser(overrides) {
+      const violations = [];
+      const clean = {};
+      if (overrides === undefined || overrides === null) return { policy: { ...DEFAULT_CROSS_POLICY_BROWSER }, violations };
+      if (typeof overrides !== 'object' || Array.isArray(overrides)) {
+        violations.push('policyOverrides must be a plain object');
+        return { policy: { ...DEFAULT_CROSS_POLICY_BROWSER }, violations };
+      }
+      const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
+      for (const key of Object.keys(overrides)) {
+        if (forbidden.has(key)) { violations.push(`Forbidden prototype key "${key}" in policyOverrides`); continue; }
+        if (!(key in DEFAULT_CROSS_POLICY_BROWSER)) continue;
+        const defVal = DEFAULT_CROSS_POLICY_BROWSER[key];
+        const rawVal = overrides[key];
+        if (typeof defVal === 'boolean') {
+          if (typeof rawVal !== 'boolean') violations.push(`Policy "${key}" must be boolean`);
+          else clean[key] = rawVal;
+        } else if (typeof defVal === 'number') {
+          const p = parseStrictFiniteBrowser(rawVal, `policy.${key}`);
+          if (!p.ok || p.value < 0) violations.push(`Policy "${key}" must be a finite non-negative number`);
+          else clean[key] = p.value;
+        }
+      }
+      return { policy: { ...DEFAULT_CROSS_POLICY_BROWSER, ...clean }, violations };
     }
 
-    async function renderCrossComparison(payload, modeLabel) {
-      $('crossModePill').textContent = modeLabel;
-      const { inputToken, outputToken, inputAmount, slippageBps, stonfi, swapCoffee, inputAudit, outputAudit } = payload;
+    function auditTokensDbJettonBrowser(tokenMeta, fallbackAsset = null, policyOverrides = {}) {
+      const { policy, violations: policyViolations } = sanitizeCrossPolicyBrowser(policyOverrides);
+      if (policyViolations.length > 0) {
+        return { address: null, symbol: 'UNKNOWN', verification: 'UNKNOWN', trustScore: null, mintable: null, hasActiveAdmin: false, holdersCount: null, tvlUsd: null, verdict: 'BLOCK', flags: ['INVALID_POLICY'], redlines: policyViolations };
+      }
+      if (!tokenMeta && !fallbackAsset) {
+        return { address: null, symbol: 'UNKNOWN', verification: 'UNKNOWN', trustScore: null, mintable: null, hasActiveAdmin: false, holdersCount: null, tvlUsd: null, verdict: 'BLOCK', flags: ['MISSING_TOKEN_METADATA'], redlines: ['Token metadata unavailable from both swap.coffee TokensDB and verified snapshot'] };
+      }
+      const rawAddress = String(tokenMeta?.address || fallbackAsset?.contract_address || fallbackAsset?.address || '').trim();
+      if (isNativeTonBrowser(rawAddress) || fallbackAsset?.kind === 'Ton') {
+        return { address: NATIVE_TON_ADDR, symbol: 'TON', verification: 'WHITELISTED', trustScore: 100, mintable: false, hasActiveAdmin: false, holdersCount: null, tvlUsd: tokenMeta?.market_stats?.tvl_usd ?? fallbackAsset?.aggregate_pool_tvl_usd ?? null, verdict: 'ALLOW', flags: ['NATIVE_TON'], redlines: [] };
+      }
+      const flags = [];
+      const redlines = [];
+      let caution = false;
+      const symbol = String(tokenMeta?.symbol || fallbackAsset?.symbol || 'UNKNOWN').slice(0, 32);
+      const rawVerif = String(tokenMeta?.verification || fallbackAsset?.verification || (fallbackAsset?.community ? 'COMMUNITY' : 'UNKNOWN')).toUpperCase();
+      const verification = rawVerif === 'WHITELIST' ? 'WHITELISTED' : rawVerif === 'BLACKLIST' ? 'BLACKLISTED' : rawVerif === 'NONE' ? 'UNKNOWN' : rawVerif;
 
-      const checks = [];
-      const addCheck = (id, status, detail) => checks.push({ id, status, detail });
+      const blacklisted = verification === 'BLACKLISTED' || Boolean(tokenMeta?.blacklisted || fallbackAsset?.blacklisted || fallbackAsset?.admin_is_scam);
+      const honeypot = Boolean(tokenMeta?.honeypot || fallbackAsset?.honeypot);
+      const deprecated = Boolean(tokenMeta?.deprecated || fallbackAsset?.deprecated);
+      const taxable = Boolean(tokenMeta?.taxable || fallbackAsset?.taxable);
 
-      const boundsValid = Number.isFinite(inputAmount) && inputAmount > 0 && inputAmount <= 1e15 &&
-        Number.isFinite(slippageBps) && slippageBps >= 0 && slippageBps <= 10000 && inputToken !== outputToken;
+      const rawMint = tokenMeta?.mintable !== undefined && tokenMeta?.mintable !== null
+        ? tokenMeta.mintable
+        : (fallbackAsset?.mintable !== undefined && fallbackAsset?.mintable !== null ? fallbackAsset.mintable : null);
+      if (rawMint !== null && typeof rawMint !== 'boolean') {
+        flags.push('INVALID_MINTABLE_FLAG');
+        redlines.push(`Invalid non-boolean mintable metadata for ${symbol}`);
+      }
+      const mintable = typeof rawMint === 'boolean' ? rawMint : null;
 
-      if (!boundsValid) {
-        addCheck('INPUT_BOUNDS', 'BLOCK', 'Invalid inputAmount, slippageBps, or identical token pair');
+      const adminRaw = tokenMeta?.admin_address ?? fallbackAsset?.admin_address ?? fallbackAsset?.admin?.address ?? null;
+      const adminNull = adminRaw !== null && (!String(adminRaw).trim() || /^(?:0:)?0{64}$/i.test(String(adminRaw).trim()) || isNativeTonBrowser(String(adminRaw)));
+      const hasActiveAdmin = adminRaw !== null ? !adminNull : mintable === true;
+      const canonicalKey = normalizeTonAddressKey(rawAddress || fallbackAsset?.contract_address || '');
+      const isCanonical = CANONICAL_MINTABLE_RAW_KEYS.has(canonicalKey);
+
+      const rawLabels = tokenMeta?.labels ?? [];
+      if (!Array.isArray(rawLabels) || rawLabels.length > 64) {
+        flags.push('OVERSIZE_LABELS_ARRAY');
+        redlines.push('Token labels metadata invalid or exceeds MAX_LABELS (64)');
       } else {
-        addCheck('INPUT_BOUNDS', 'ALLOW', 'All numeric, string, and route bounds verified');
+        for (const item of rawLabels) {
+          const txt = typeof item === 'string' ? item : String(item?.label || item?.name || item?.type || '');
+          if (MALICIOUS_LABEL_RE.test(txt)) {
+            flags.push('MALICIOUS_TOKEN_LABEL');
+            redlines.push(`Token ${symbol} carries security risk label "${txt.slice(0, 40)}"`);
+          }
+        }
+      }
+      if (blacklisted) { flags.push('BLACKLISTED'); redlines.push(`Token ${symbol} is blacklisted or flagged as scam`); }
+      if (honeypot) { flags.push('HONEYPOT_FLAG'); redlines.push(`Token ${symbol} is flagged as a honeypot / non-sellable contract`); }
+      if (deprecated) { flags.push('DEPRECATED'); redlines.push(`Token ${symbol} is marked deprecated`); }
+
+      let trustScore = null;
+      const rawTrust = tokenMeta?.market_stats?.trust_score ?? tokenMeta?.trust_score;
+      if (rawTrust !== undefined && rawTrust !== null) {
+        const pt = parseStrictFiniteBrowser(rawTrust, 'trust_score');
+        if (!pt.ok || pt.value < 0 || pt.value > 100) { flags.push('INVALID_TRUST_SCORE'); redlines.push(`Invalid TokensDB trust_score for ${symbol}`); }
+        else {
+          trustScore = pt.value;
+          if (trustScore < policy.blockTrustScoreMin) { flags.push('CRITICAL_LOW_TRUST_SCORE'); redlines.push(`TokensDB trust_score (${trustScore}/100) is below hard floor (${policy.blockTrustScoreMin})`); }
+          else if (trustScore < policy.cautionTrustScoreMin) { flags.push('LOW_TRUST_SCORE'); caution = true; }
+        }
       }
 
-      if (boundsValid) {
-        if (slippageBps > 300) addCheck('SLIPPAGE_CEILING', 'BLOCK', `Slippage ${slippageBps} bps exceeds hard ceiling (300 bps)`);
-        else if (slippageBps > 150) addCheck('SLIPPAGE_CEILING', 'CAUTION', `Slippage ${slippageBps} bps exceeds standard cap (150 bps)`);
-        else addCheck('SLIPPAGE_CEILING', 'ALLOW', `Slippage ${slippageBps} bps within safe ceiling`);
+      let holdersCount = null;
+      const rawHolders = tokenMeta?.market_stats?.holders_count ?? fallbackAsset?.holders_count;
+      if (rawHolders !== undefined && rawHolders !== null) {
+        const ph = parseStrictFiniteBrowser(rawHolders, 'holders_count');
+        if (!ph.ok || ph.value < 0) { flags.push('INVALID_HOLDERS_COUNT'); redlines.push(`Invalid holders_count metadata for ${symbol}`); }
+        else {
+          holdersCount = Math.floor(ph.value);
+          if (holdersCount < policy.minHoldersBlock) { flags.push('EXTREME_LOW_HOLDERS'); redlines.push(`Holder count (${holdersCount}) is below hard floor (${policy.minHoldersBlock})`); }
+          else if (holdersCount < policy.minHoldersCaution) { flags.push('LOW_HOLDERS'); caution = true; }
+        }
+      }
+
+      let tvlUsd = null;
+      const rawTvl = tokenMeta?.market_stats?.tvl_usd ?? fallbackAsset?.aggregate_pool_tvl_usd;
+      if (rawTvl !== undefined && rawTvl !== null) {
+        const pv = parseStrictFiniteBrowser(rawTvl, 'tvl_usd');
+        if (!pv.ok || pv.value < 0) { flags.push('INVALID_TOKEN_TVL'); redlines.push(`Invalid token TVL metadata for ${symbol}`); }
+        else {
+          tvlUsd = round(pv.value, 2);
+          if (tvlUsd < policy.minTokenTvlUsdBlock) { flags.push('ULTRA_LOW_TOKEN_TVL'); redlines.push(`Token aggregate TVL ($${tvlUsd}) is below hard floor ($${policy.minTokenTvlUsdBlock})`); }
+          else if (tvlUsd < policy.minTokenTvlUsdCaution) { flags.push('LOW_TOKEN_TVL'); caution = true; }
+        }
+      }
+
+      if (trustScore === null && holdersCount === null && tvlUsd === null) {
+        flags.push('MISSING_MARKET_STATS');
+        caution = true;
+      }
+
+      const isWhite = verification === 'WHITELISTED';
+      if (!isWhite) { flags.push(`UNVERIFIED_${verification}`); caution = true; }
+
+      if (mintable === null) {
+        flags.push('UNKNOWN_MINT_AUTHORITY');
+        caution = true;
+      } else if (mintable && hasActiveAdmin) {
+        if (isCanonical && isWhite) flags.push('CANONICAL_MINTABLE_ISSUER');
+        else if (isWhite) { flags.push('WHITELISTED_MINTABLE_ADMIN'); caution = true; }
+        else {
+          flags.push('UNVERIFIED_MINTABLE_ADMIN');
+          if (!policy.allowUnverifiedMintable) redlines.push(`Unverified Jetton ${symbol} (${verification}) retains active mintable authority`);
+          else caution = true;
+        }
+      } else if (mintable) {
+        flags.push('MINTABLE_METADATA_TRUE');
+        if (!isWhite) caution = true;
+      }
+
+      if (taxable) { flags.push('TAXABLE_JETTON'); caution = true; }
+      if (fallbackAsset) {
+        const dexP = Number(fallbackAsset.dex_price_usd ?? fallbackAsset.dex_usd_price ?? 0);
+        const refP = Number(fallbackAsset.third_party_price_usd ?? fallbackAsset.third_party_usd_price ?? 0);
+        const divBps = dexP > 0 && refP > 0 ? round((Math.abs(dexP - refP) / refP) * 10000, 1) : 0;
+        if (divBps > 500 || (Array.isArray(fallbackAsset.flags) && fallbackAsset.flags.includes('ORACLE_PRICE_DIVERGENCE'))) {
+          flags.push('ORACLE_PRICE_DIVERGENCE');
+          caution = true;
+        }
+      }
+
+      const verdict = redlines.length > 0 ? 'BLOCK' : caution ? 'CAUTION' : 'ALLOW';
+      return { address: fallbackAsset?.contract_address || rawAddress || null, symbol, verification, trustScore, mintable, hasActiveAdmin, holdersCount, tvlUsd, verdict, flags, redlines };
+    }
+
+    function normalizeStonfiBrowser(quote, inputDecimals = 9, outputDecimals = 9) {
+      if (!quote || typeof quote !== 'object' || Array.isArray(quote)) return { valid: false, error: 'STON.fi / Omniston quote missing or not an object' };
+      let inputAmount = null;
+      let outputAmount = null;
+      let priceImpactPct = 0;
+      let priceImpactKnown = false;
+      let feePct = 0;
+      let recommendedGasTon = 0.3;
+      let routeHops = 1;
+      let quoteTimestamp = null;
+      let tradeStartDeadline = null;
+      let rawBidUnitsNum = 0;
+      let rawAskUnitsNum = 0;
+      if (quote.outputAmount !== undefined || quote.askHuman !== undefined) {
+        const op = parseStrictFiniteBrowser(quote.outputAmount ?? quote.askHuman, 'stonfi.outputAmount');
+        if (!op.ok || op.value <= 0) return { valid: false, error: op.reason || 'stonfi outputAmount must be > 0' };
+        outputAmount = op.value;
+        if (quote.inputAmount !== undefined || quote.bidHuman !== undefined) {
+          const ip = parseStrictFiniteBrowser(quote.inputAmount ?? quote.bidHuman, 'stonfi.inputAmount');
+          if (!ip.ok || ip.value <= 0) return { valid: false, error: ip.reason || 'stonfi inputAmount must be > 0' };
+          inputAmount = ip.value;
+        }
+      } else if (quote.ask_units !== undefined || quote.askUnits !== undefined) {
+        const askField = quote.ask_units ?? quote.askUnits;
+        const askRaw = parseStrictFiniteBrowser(askField, 'stonfi.askUnits');
+        if (!askRaw.ok || askRaw.value <= 0) return { valid: false, error: askRaw.reason || 'stonfi askUnits must be > 0' };
+        rawAskUnitsNum = askRaw.value;
+        const ac = atomicUnitsToNumberBrowser(askField, outputDecimals);
+        if (!ac.ok) return { valid: false, error: ac.reason };
+        outputAmount = ac.value;
+        if (quote.offer_units !== undefined || quote.bidUnits !== undefined) {
+          const bidField = quote.offer_units ?? quote.bidUnits;
+          const bidRaw = parseStrictFiniteBrowser(bidField, 'stonfi.bidUnits');
+          if (!bidRaw.ok || bidRaw.value <= 0) return { valid: false, error: bidRaw.reason || 'stonfi bidUnits must be > 0' };
+          rawBidUnitsNum = bidRaw.value;
+          const bc = atomicUnitsToNumberBrowser(bidField, inputDecimals);
+          if (!bc.ok) return { valid: false, error: bc.reason };
+          inputAmount = bc.value;
+        }
+      } else {
+        return { valid: false, error: 'STON.fi quote lacks askUnits / ask_units / outputAmount' };
+      }
+      const roundedOut = round(outputAmount, 8);
+      if (!(roundedOut > 0)) return { valid: false, error: 'stonfi outputAmount rounds down to 0 at 1e-8 precision' };
+      const roundedIn = inputAmount !== null ? round(inputAmount, 8) : null;
+      if (roundedIn !== null && !(roundedIn > 0)) return { valid: false, error: 'stonfi inputAmount rounds down to 0 at 1e-8 precision' };
+
+      if (quote.priceImpactPct !== undefined && quote.priceImpactPct !== null) {
+        const pi = parseStrictFiniteBrowser(quote.priceImpactPct, 'stonfi.priceImpactPct');
+        if (!pi.ok || pi.value < 0) return { valid: false, error: pi.reason || 'stonfi.priceImpactPct must be >= 0' };
+        priceImpactPct = pi.value; priceImpactKnown = true;
+      } else if (quote.price_impact !== undefined && quote.price_impact !== null) {
+        const pi = parseStrictFiniteBrowser(quote.price_impact, 'stonfi.price_impact');
+        if (!pi.ok) return { valid: false, error: pi.reason || 'Invalid stonfi.price_impact' };
+        priceImpactPct = Math.abs(pi.value) * 100; priceImpactKnown = true;
+      }
+      if (quote.fee_percent !== undefined && quote.fee_percent !== null) {
+        const fp = parseStrictFiniteBrowser(quote.fee_percent, 'stonfi.fee_percent');
+        if (!fp.ok || fp.value < 0 || fp.value > 1) return { valid: false, error: 'stonfi.fee_percent out of [0, 1] bounds' };
+        feePct = fp.value * 100;
+      } else {
+        const bidAddrKey = normalizeTonAddressKey(typeof quote.bidAssetAddress === 'object' ? quote.bidAssetAddress?.address : (quote.bidAssetAddress || quote.offer_address || ''));
+        const askAddrKey = normalizeTonAddressKey(typeof quote.askAssetAddress === 'object' ? quote.askAssetAddress?.address : (quote.askAssetAddress || quote.ask_address || ''));
+        const resolveLegFeePct = (unitsVal, assetVal, label) => {
+          if (unitsVal === undefined || unitsVal === null) return { ok: true, pct: 0 };
+          const u = parseStrictFiniteBrowser(unitsVal, label);
+          if (!u.ok || u.value < 0) return { ok: false, error: u.reason || `Negative ${label}` };
+          if (u.value === 0) return { ok: true, pct: 0 };
+          const feeKey = normalizeTonAddressKey(typeof assetVal === 'object' ? assetVal?.address : (assetVal || ''));
+          if (feeKey && bidAddrKey && feeKey === bidAddrKey) return rawBidUnitsNum > 0 ? { ok: true, pct: (u.value / rawBidUnitsNum) * 100 } : { ok: false, error: `${label} denominated in bid asset requires bidUnits` };
+          if (!feeKey || !askAddrKey || feeKey === askAddrKey) return rawAskUnitsNum > 0 ? { ok: true, pct: (u.value / rawAskUnitsNum) * 100 } : { ok: false, error: `${label} requires askUnits` };
+          return { ok: false, error: `${label} uses unverified third-party fee asset` };
+        };
+        const pf = resolveLegFeePct(quote.protocolFeeUnits, quote.protocolFeeAsset, 'protocolFeeUnits');
+        if (!pf.ok) return { valid: false, error: pf.error };
+        const rf = resolveLegFeePct(quote.referrerFeeUnits, quote.referrerFeeAsset, 'referrerFeeUnits');
+        if (!rf.ok) return { valid: false, error: rf.error };
+        const inf = resolveLegFeePct(quote.integratorFeeUnits, quote.integratorFeeAsset, 'integratorFeeUnits');
+        if (!inf.ok) return { valid: false, error: inf.error };
+        let pipsPct = 0;
+        if (quote.integratorFeePips !== undefined && quote.integratorFeePips !== null) {
+          const pips = parseStrictFiniteBrowser(quote.integratorFeePips, 'integratorFeePips');
+          if (!pips.ok || pips.value < 0 || pips.value > 1000000) return { valid: false, error: pips.reason || 'integratorFeePips out of [0, 1000000] bounds' };
+          pipsPct = pips.value / 10000;
+        }
+        feePct = pf.pct + rf.pct + inf.pct + pipsPct;
+      }
+      if (quote.gas_params?.gas_budget || quote.gas_params?.forward_gas) {
+        const g = parseStrictFiniteBrowser(quote.gas_params.gas_budget ?? quote.gas_params.forward_gas, 'gas_budget');
+        if (g.ok && g.value >= 0) recommendedGasTon = round(g.value / 1e9, 4);
+      } else if (quote.recommendedGasTon !== undefined && quote.recommendedGasTon !== null) {
+        const g = parseStrictFiniteBrowser(quote.recommendedGasTon, 'stonfi.recommendedGasTon');
+        if (!g.ok || g.value < 0 || g.value > 100) return { valid: false, error: 'stonfi.recommendedGasTon out of bounds' };
+        recommendedGasTon = g.value;
+      }
+      if (quote.routeHops !== undefined && quote.routeHops !== null) {
+        const rh = parseStrictFiniteBrowser(quote.routeHops, 'stonfi.routeHops');
+        if (!rh.ok || !Number.isInteger(rh.value) || rh.value < 1 || rh.value > 8) return { valid: false, error: 'stonfi.routeHops out of integer bounds' };
+        routeHops = rh.value;
+      }
+      if (quote.quoteTimestamp !== undefined && quote.quoteTimestamp !== null) {
+        const qt = parseStrictFiniteBrowser(quote.quoteTimestamp, 'stonfi.quoteTimestamp');
+        if (!qt.ok || qt.value <= 0) return { valid: false, error: 'Invalid stonfi.quoteTimestamp' };
+        quoteTimestamp = Math.floor(qt.value);
+      }
+      if (quote.tradeStartDeadline !== undefined && quote.tradeStartDeadline !== null) {
+        const td = parseStrictFiniteBrowser(quote.tradeStartDeadline, 'stonfi.tradeStartDeadline');
+        if (!td.ok || td.value <= 0) return { valid: false, error: 'Invalid stonfi.tradeStartDeadline' };
+        tradeStartDeadline = Math.floor(td.value);
+      }
+      return { valid: true, inputAmount: roundedIn, outputAmount: roundedOut, priceImpactPct: round(priceImpactPct, 4), priceImpactKnown, feePct: round(feePct, 4), routeHops, recommendedGasTon: round(recommendedGasTon, 4), quoteTimestamp, tradeStartDeadline };
+    }
+
+    function normalizeSwapCoffeeBrowser(route) {
+      if (!route || typeof route !== 'object' || Array.isArray(route)) return { valid: false, error: 'swap.coffee route missing or not an object' };
+      const outP = parseStrictFiniteBrowser(route.output_amount ?? route.outputAmount, 'swapCoffee.output_amount');
+      if (!outP.ok || outP.value <= 0) return { valid: false, error: outP.reason || 'swap.coffee output_amount must be > 0' };
+      const inP = parseStrictFiniteBrowser(route.input_amount ?? route.inputAmount, 'swapCoffee.input_amount');
+      if (!inP.ok || inP.value <= 0) return { valid: false, error: inP.reason || 'swap.coffee input_amount must be > 0' };
+      const roundedIn = round(inP.value, 8);
+      const roundedOut = round(outP.value, 8);
+      if (!(roundedIn > 0) || !(roundedOut > 0)) return { valid: false, error: 'swap.coffee input/output amount rounds down to 0 at 1e-8 precision' };
+
+      let inputUsd = null;
+      let outputUsd = null;
+      if (route.input_usd !== undefined && route.input_usd !== null) {
+        const iu = parseStrictFiniteBrowser(route.input_usd, 'swapCoffee.input_usd');
+        if (!iu.ok || iu.value < 0) return { valid: false, error: 'Invalid swapCoffee.input_usd' };
+        inputUsd = round(iu.value, 4);
+      }
+      if (route.output_usd !== undefined && route.output_usd !== null) {
+        const ou = parseStrictFiniteBrowser(route.output_usd, 'swapCoffee.output_usd');
+        if (!ou.ok || ou.value < 0) return { valid: false, error: 'Invalid swapCoffee.output_usd' };
+        outputUsd = round(ou.value, 4);
+      }
+      let adverseImpactPct = 0;
+      let priceImpactKnown = false;
+      if (route.priceImpactPct !== undefined && route.priceImpactPct !== null) {
+        const pi = parseStrictFiniteBrowser(route.priceImpactPct, 'swapCoffee.priceImpactPct');
+        if (!pi.ok || pi.value < 0) return { valid: false, error: 'swapCoffee.priceImpactPct must be >= 0' };
+        adverseImpactPct = pi.value; priceImpactKnown = true;
+      } else if (route.price_impact !== undefined && route.price_impact !== null) {
+        const pi = parseStrictFiniteBrowser(route.price_impact, 'swapCoffee.price_impact');
+        if (!pi.ok) return { valid: false, error: 'Invalid swapCoffee.price_impact' };
+        adverseImpactPct = pi.value < 0 ? Math.abs(pi.value) * 100 : 0; priceImpactKnown = true;
+      } else if (inputUsd !== null && inputUsd > 0 && outputUsd !== null) {
+        const derived = (outputUsd - inputUsd) / inputUsd;
+        adverseImpactPct = derived < 0 ? Math.abs(derived) * 100 : 0; priceImpactKnown = true;
+      }
+      let recommendedGasTon = 0.3;
+      const rawGas = route.recommended_gas !== undefined && route.recommended_gas !== null ? route.recommended_gas : route.recommendedGasTon;
+      if (rawGas !== undefined && rawGas !== null) {
+        const g = parseStrictFiniteBrowser(rawGas, 'swapCoffee.recommended_gas');
+        if (!g.ok || g.value < 0 || g.value > 100) return { valid: false, error: 'swapCoffee.recommended_gas out of [0, 100] bounds' };
+        recommendedGasTon = g.value;
+      }
+      const pa = analyzeSwapCoffeePathsBrowser(route.paths ?? []);
+      if (pa.violations.length > 0) return { valid: false, error: pa.violations.join('; '), pathAnalysis: pa };
+      return {
+        valid: true,
+        inputAmount: roundedIn,
+        outputAmount: roundedOut,
+        priceImpactPct: round(adverseImpactPct, 4),
+        priceImpactKnown,
+        recommendedGasTon: round(recommendedGasTon, 4),
+        splitCount: pa.splitCount,
+        maxHops: pa.maxHops,
+        totalLegs: pa.totalLegs,
+        dexes: pa.dexes,
+        allFulfilled: pa.allFulfilled,
+        blacklistedIntermediates: pa.blacklistedIntermediates,
+        unverifiedIntermediates: pa.unverifiedIntermediates,
+      };
+    }
+
+    // Pure Cross-Aggregator evaluator matching src/swapCoffeeGuard.mjs evaluateAggregatorComparison() bit-for-bit
+    function evaluateCrossComparisonBrowser(input, policyOverrides = {}) {
+      const { policy, violations: policyViolations } = sanitizeCrossPolicyBrowser(policyOverrides);
+      const inputViolations = [...policyViolations];
+      let nowSec = Math.floor(Date.now() / 1000);
+      if (input && typeof input === 'object' && input.nowSec !== undefined) {
+        const ns = parseStrictFiniteBrowser(input.nowSec, 'nowSec');
+        if (!ns.ok || ns.value <= 0) inputViolations.push(ns.reason || 'nowSec must be positive finite timestamp');
+        else nowSec = Math.floor(ns.value);
+      }
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        inputViolations.push('Comparison input must be a plain object');
+      }
+      const rawInToken = typeof input?.inputToken === 'string' ? input.inputToken.trim() : '';
+      const rawOutToken = typeof input?.outputToken === 'string' ? input.outputToken.trim() : '';
+      if (!rawInToken || rawInToken.length > 160 || /[\x00-\x1f\x7f]/.test(rawInToken)) inputViolations.push('Invalid inputToken');
+      if (!rawOutToken || rawOutToken.length > 160 || /[\x00-\x1f\x7f]/.test(rawOutToken)) inputViolations.push('Invalid outputToken');
+      if (rawInToken && rawOutToken && normalizeTonAddressKey(rawInToken) === normalizeTonAddressKey(rawOutToken)) {
+        inputViolations.push('inputToken and outputToken must be distinct');
+      }
+      let inputAmount = 0;
+      const amtP = parseStrictFiniteBrowser(input?.inputAmount, 'inputAmount');
+      if (!amtP.ok || amtP.value <= 0 || amtP.value > 1e15) inputViolations.push(amtP.reason || 'inputAmount must be in (0, 1e15]');
+      else inputAmount = round(amtP.value, 8);
+
+      let slippageBps = 100;
+      if (input?.slippageBps !== undefined) {
+        const slP = parseStrictFiniteBrowser(input.slippageBps, 'slippageBps');
+        if (!slP.ok || slP.value < 0 || slP.value > 10000) inputViolations.push(slP.reason || 'slippageBps must be in [0, 10000]');
+        else slippageBps = round(slP.value, 2);
+      }
+
+      const inDec = Number.isInteger(input?.inputDecimals) ? input.inputDecimals : 9;
+      const outDec = Number.isInteger(input?.outputDecimals) ? input.outputDecimals : 9;
+      if (inDec < 0 || inDec > 18 || outDec < 0 || outDec > 18) inputViolations.push('Token decimals must be integers in [0, 18]');
+
+      const hasStonfi = input?.stonfiQuote !== undefined && input?.stonfiQuote !== null;
+      const hasCoffee = input?.swapCoffeeRoute !== undefined && input?.swapCoffeeRoute !== null;
+      const stonfiNorm = hasStonfi ? normalizeStonfiBrowser(input.stonfiQuote, inDec, outDec) : { valid: false, omitted: true };
+      const coffeeNorm = hasCoffee ? normalizeSwapCoffeeBrowser(input.swapCoffeeRoute) : { valid: false, omitted: true };
+      if (hasStonfi && !stonfiNorm.valid) inputViolations.push(`Malformed stonfiQuote: ${stonfiNorm.error}`);
+      if (hasCoffee && !coffeeNorm.valid) inputViolations.push(`Malformed swapCoffeeRoute: ${coffeeNorm.error}`);
+
+      if (inputAmount > 0) {
+        if (stonfiNorm.valid && stonfiNorm.inputAmount !== null && Math.abs(stonfiNorm.inputAmount - inputAmount) / inputAmount > policy.maxInputMismatchRatio) {
+          inputViolations.push(`stonfiQuote inputAmount (${stonfiNorm.inputAmount}) mismatches requested inputAmount (${inputAmount})`);
+        }
+        if (coffeeNorm.valid && coffeeNorm.inputAmount !== null && Math.abs(coffeeNorm.inputAmount - inputAmount) / inputAmount > policy.maxInputMismatchRatio) {
+          inputViolations.push(`swapCoffeeRoute input_amount (${coffeeNorm.inputAmount}) mismatches requested inputAmount (${inputAmount})`);
+        }
+      }
+
+      const checks = [];
+      const addCheck = (id, status, value, threshold, detail) => checks.push({ id, status, value, threshold, detail });
+
+      if (inputViolations.length > 0) addCheck('INPUT_BOUNDS', 'BLOCK', inputViolations.length, '0 violations', `Input/quote schema violation: ${inputViolations.join('; ')}`);
+      else addCheck('INPUT_BOUNDS', 'ALLOW', 0, '0 violations', 'All numeric, string, and array bounds verified');
+
+      if (inputViolations.length === 0) {
+        if (slippageBps > policy.blockSlippageBps) addCheck('SLIPPAGE_CEILING', 'BLOCK', slippageBps, `<= ${policy.blockSlippageBps} bps`, `Slippage tolerance (${slippageBps} bps) exceeds hard ceiling (${policy.blockSlippageBps} bps)`);
+        else if (slippageBps > policy.cautionSlippageBps) addCheck('SLIPPAGE_CEILING', 'CAUTION', slippageBps, `<= ${policy.cautionSlippageBps} bps`, `Slippage tolerance (${slippageBps} bps) exceeds standard cap (${policy.cautionSlippageBps} bps)`);
+        else addCheck('SLIPPAGE_CEILING', 'ALLOW', slippageBps, `<= ${policy.cautionSlippageBps} bps`, `Slippage tolerance (${slippageBps} bps) within safe ceiling`);
       }
 
       let spreadDeltaPct = null;
+      let spreadDeltaBps = null;
       let recommendedVenue = null;
-      if (stonfi && swapCoffee) {
-        addCheck('VENUE_AVAILABILITY', 'ALLOW', 'Both STON.fi and swap.coffee quotes verified');
-        const maxOut = Math.max(stonfi.outputAmount, swapCoffee.outputAmount);
-        const minOut = Math.min(stonfi.outputAmount, swapCoffee.outputAmount);
-        spreadDeltaPct = maxOut > 0 ? Math.round(((maxOut - minOut) / maxOut) * 1000000) / 10000 : 0;
-        recommendedVenue = stonfi.outputAmount >= swapCoffee.outputAmount ? 'stonfi' : 'swap.coffee';
-        if (spreadDeltaPct > 3.5) {
-          addCheck('CROSS_QUOTE_SPREAD', 'BLOCK', `Spread delta ${spreadDeltaPct.toFixed(2)}% exceeds 3.50% divergence block`);
-        } else if (spreadDeltaPct > 1.0) {
-          addCheck('CROSS_QUOTE_SPREAD', 'CAUTION', `Spread delta ${spreadDeltaPct.toFixed(2)}% exceeds 1.00% caution threshold (${recommendedVenue} leads)`);
-        } else {
-          addCheck('CROSS_QUOTE_SPREAD', 'ALLOW', `Tight cross-venue consensus (${spreadDeltaPct.toFixed(3)}% delta; ${recommendedVenue} optimal)`);
-        }
-      } else if (stonfi || swapCoffee) {
-        recommendedVenue = stonfi ? 'stonfi' : 'swap.coffee';
-        addCheck('VENUE_AVAILABILITY', 'CAUTION', `Single-venue quote (${recommendedVenue}); cross-aggregator spread unverified`);
+      let outputAdvantagePct = 0;
+
+      if (stonfiNorm.valid && coffeeNorm.valid) {
+        addCheck('VENUE_AVAILABILITY', 'ALLOW', 2, '2 venues', 'Both STON.fi Omniston and swap.coffee quotes verified');
+        const maxOut = Math.max(stonfiNorm.outputAmount, coffeeNorm.outputAmount);
+        const minOut = Math.min(stonfiNorm.outputAmount, coffeeNorm.outputAmount);
+        spreadDeltaPct = maxOut > 0 ? round(((maxOut - minOut) / maxOut) * 100, 4) : 0;
+        spreadDeltaBps = round(spreadDeltaPct * 100, 2);
+        outputAdvantagePct = minOut > 0 ? round(((maxOut - minOut) / minOut) * 100, 4) : 0;
+        recommendedVenue = stonfiNorm.outputAmount >= coffeeNorm.outputAmount ? 'stonfi' : 'swap.coffee';
+        if (spreadDeltaPct > policy.blockSpreadDeltaPct) addCheck('CROSS_QUOTE_SPREAD', 'BLOCK', spreadDeltaPct, `<= ${policy.blockSpreadDeltaPct}%`, `Cross-aggregator spread delta (${spreadDeltaPct}% / ${spreadDeltaBps} bps) exceeds hard divergence block (${policy.blockSpreadDeltaPct}%)`);
+        else if (spreadDeltaPct > policy.cautionSpreadDeltaPct) addCheck('CROSS_QUOTE_SPREAD', 'CAUTION', spreadDeltaPct, `<= ${policy.cautionSpreadDeltaPct}%`, `Cross-aggregator spread delta (${spreadDeltaPct}% / ${spreadDeltaBps} bps) exceeds caution threshold (${policy.cautionSpreadDeltaPct}%); ${recommendedVenue} leads`);
+        else addCheck('CROSS_QUOTE_SPREAD', 'ALLOW', spreadDeltaPct, `<= ${policy.cautionSpreadDeltaPct}%`, `Tight cross-aggregator consensus (${spreadDeltaPct}% / ${spreadDeltaBps} bps delta; ${recommendedVenue} optimal)`);
+      } else if (stonfiNorm.valid || coffeeNorm.valid) {
+        recommendedVenue = stonfiNorm.valid ? 'stonfi' : 'swap.coffee';
+        const degradeStatus = policy.strictDualVenue ? 'BLOCK' : 'CAUTION';
+        addCheck('VENUE_AVAILABILITY', degradeStatus, 1, '2 venues', `Only ${recommendedVenue} returned a quote; cross-aggregator spread cannot be independently verified`);
       } else {
-        addCheck('VENUE_AVAILABILITY', 'BLOCK', 'Neither STON.fi nor swap.coffee returned a valid quote (fail-closed)');
+        addCheck('VENUE_AVAILABILITY', 'BLOCK', 0, '2 venues', 'Neither STON.fi nor swap.coffee returned a valid executable quote (fail-closed)');
       }
 
-      if (stonfi || swapCoffee) {
-        const active = recommendedVenue === 'stonfi' ? stonfi : swapCoffee;
-        const imp = active ? active.priceImpactPct : 0;
-        if (imp > 3.5) addCheck('PRICE_IMPACT', 'BLOCK', `Selected route price impact ${imp.toFixed(2)}% exceeds 3.50% block ceiling`);
-        else if (imp > 1.0) addCheck('PRICE_IMPACT', 'CAUTION', `Elevated route price impact (${imp.toFixed(2)}%)`);
-        else addCheck('PRICE_IMPACT', 'ALLOW', `Selected route price impact ${imp.toFixed(3)}% within policy`);
+      if (stonfiNorm.valid || coffeeNorm.valid) {
+        const activeQuote = recommendedVenue === 'stonfi' ? stonfiNorm : coffeeNorm;
+        const worstImpactPct = round(Math.max(stonfiNorm.valid ? stonfiNorm.priceImpactPct : 0, coffeeNorm.valid ? coffeeNorm.priceImpactPct : 0), 4);
+        const selImp = activeQuote.priceImpactPct;
+        if (activeQuote.priceImpactKnown === false) addCheck('PRICE_IMPACT', 'CAUTION', null, `<= ${policy.cautionPriceImpactPct}% (verified USD ref)`, `Selected route (${recommendedVenue}) price impact is unverified (unpriced asset USD reference)`);
+        else if (selImp > policy.blockPriceImpactPct) addCheck('PRICE_IMPACT', 'BLOCK', selImp, `<= ${policy.blockPriceImpactPct}%`, `Selected route (${recommendedVenue}) price impact (${selImp}%) exceeds hard block ceiling (${policy.blockPriceImpactPct}%)`);
+        else if (selImp > policy.cautionPriceImpactPct || worstImpactPct > policy.blockPriceImpactPct) addCheck('PRICE_IMPACT', 'CAUTION', selImp, `<= ${policy.cautionPriceImpactPct}%`, `Elevated route price impact (selected: ${selImp}%, max across venues: ${worstImpactPct}%)`);
+        else addCheck('PRICE_IMPACT', 'ALLOW', selImp, `<= ${policy.cautionPriceImpactPct}%`, `Selected route (${recommendedVenue}) price impact (${selImp}%) within policy`);
       }
 
-      if (swapCoffee) {
-        if (swapCoffee.allFulfilled === false) {
-          addCheck('ROUTE_COMPLEXITY', 'BLOCK', 'swap.coffee route contains partially fulfilled leg(s)');
-        } else if (swapCoffee.maxHops > 4 || swapCoffee.splits > 6) {
-          addCheck('ROUTE_COMPLEXITY', 'BLOCK', `Route (${swapCoffee.maxHops} hops, ${swapCoffee.splits} splits) exceeds async safety cap`);
-        } else if (swapCoffee.maxHops > 2 || swapCoffee.splits > 3) {
-          addCheck('ROUTE_COMPLEXITY', 'CAUTION', `Multi-hop/split route (${swapCoffee.maxHops} hops, ${swapCoffee.splits} splits, gas ${swapCoffee.gasTon} TON)`);
-        } else {
-          addCheck('ROUTE_COMPLEXITY', 'ALLOW', `Clean routing (${swapCoffee.maxHops} hop, ${swapCoffee.splits} split via ${(swapCoffee.dexes || []).join(', ') || 'DEX'})`);
+      if (stonfiNorm.valid) {
+        if (stonfiNorm.tradeStartDeadline !== null && nowSec >= stonfiNorm.tradeStartDeadline) {
+          addCheck('QUOTE_FRESHNESS', 'BLOCK', nowSec - stonfiNorm.tradeStartDeadline, 'nowSec < tradeStartDeadline', `STON.fi Omniston RFQ tradeStartDeadline (${stonfiNorm.tradeStartDeadline}) has expired at ${nowSec}`);
+        } else if (stonfiNorm.quoteTimestamp !== null) {
+          const ageSec = Math.max(0, nowSec - stonfiNorm.quoteTimestamp);
+          if (ageSec > policy.blockQuoteAgeSec) addCheck('QUOTE_FRESHNESS', 'BLOCK', ageSec, `<= ${policy.blockQuoteAgeSec}s`, `STON.fi Omniston quote age (${ageSec}s) exceeds hard staleness cap (${policy.blockQuoteAgeSec}s)`);
+          else if (ageSec > policy.maxQuoteAgeSec) addCheck('QUOTE_FRESHNESS', 'CAUTION', ageSec, `<= ${policy.maxQuoteAgeSec}s`, `STON.fi Omniston quote age (${ageSec}s) exceeds recommended freshness (${policy.maxQuoteAgeSec}s)`);
         }
+        if (stonfiNorm.feePct > policy.blockFeePct) addCheck('FEE_BURDEN', 'BLOCK', stonfiNorm.feePct, `<= ${policy.blockFeePct}%`, `STON.fi / Omniston fee burden (${stonfiNorm.feePct}%) exceeds hard block ceiling (${policy.blockFeePct}%)`);
+        else if (stonfiNorm.feePct > policy.cautionFeePct) addCheck('FEE_BURDEN', 'CAUTION', stonfiNorm.feePct, `<= ${policy.cautionFeePct}%`, `STON.fi / Omniston fee burden (${stonfiNorm.feePct}%) exceeds standard cap (${policy.cautionFeePct}%)`);
       }
 
-      addCheck('INPUT_JETTON_TRUST', inputAudit.verdict, inputAudit.detail);
-      addCheck('OUTPUT_JETTON_TRUST', outputAudit.verdict, outputAudit.detail);
+      if (coffeeNorm.valid) {
+        if (coffeeNorm.blacklistedIntermediates.length > 0) {
+          addCheck('ROUTE_COMPLEXITY', 'BLOCK', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount, blacklistedIntermediates: coffeeNorm.blacklistedIntermediates }, '0 blacklisted intermediate tokens', `swap.coffee route traverses blacklisted intermediate hop token(s): ${coffeeNorm.blacklistedIntermediates.join(', ')}`);
+        } else if (!coffeeNorm.allFulfilled) {
+          addCheck('ROUTE_COMPLEXITY', 'BLOCK', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount, allFulfilled: false }, 'all legs fully_fulfilled', 'swap.coffee route contains partially fulfilled or unfillable pool leg(s)');
+        } else if (coffeeNorm.maxHops > policy.blockMaxHops || coffeeNorm.splitCount > policy.blockMaxSplits) {
+          addCheck('ROUTE_COMPLEXITY', 'BLOCK', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount }, `hops <= ${policy.blockMaxHops}, splits <= ${policy.blockMaxSplits}`, `swap.coffee route complexity (${coffeeNorm.maxHops} hops, ${coffeeNorm.splitCount} splits) exceeds async TON execution safety cap`);
+        } else if (coffeeNorm.unverifiedIntermediates.length > 0) {
+          addCheck('ROUTE_COMPLEXITY', 'CAUTION', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount, unverifiedIntermediates: coffeeNorm.unverifiedIntermediates }, 'whitelisted intermediate hop tokens', `swap.coffee route traverses unverified intermediate hop token(s): ${coffeeNorm.unverifiedIntermediates.join(', ')}`);
+        } else if (coffeeNorm.maxHops > policy.cautionMaxHops || coffeeNorm.splitCount > policy.cautionMaxSplits) {
+          addCheck('ROUTE_COMPLEXITY', 'CAUTION', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount }, `hops <= ${policy.cautionMaxHops}, splits <= ${policy.cautionMaxSplits}`, `Multi-hop/split route (${coffeeNorm.maxHops} hops, ${coffeeNorm.splitCount} splits, rec. gas ${coffeeNorm.recommendedGasTon} TON)`);
+        } else {
+          addCheck('ROUTE_COMPLEXITY', 'ALLOW', { maxHops: coffeeNorm.maxHops, splits: coffeeNorm.splitCount }, `hops <= ${policy.cautionMaxHops}, splits <= ${policy.cautionMaxSplits}`, `Clean swap.coffee routing (${coffeeNorm.maxHops} hop(s), ${coffeeNorm.splitCount} split(s) across ${coffeeNorm.dexes.join(', ') || 'TON DEX'})`);
+        }
+      } else if (stonfiNorm.valid) {
+        const hops = stonfiNorm.routeHops;
+        const st = hops > policy.blockMaxHops ? 'BLOCK' : hops > policy.cautionMaxHops ? 'CAUTION' : 'ALLOW';
+        addCheck('ROUTE_COMPLEXITY', st, { maxHops: hops, splits: 1 }, `hops <= ${policy.cautionMaxHops}`, `STON.fi route (${hops} hop(s))`);
+      }
+
+      const inMeta = isNativeTonBrowser(rawInToken)
+        ? { address: SWAP_COFFEE_NATIVE_RAW, symbol: 'TON', verification: 'WHITELISTED', mintable: false }
+        : (input?.inputJettonMeta || null);
+      const outMeta = isNativeTonBrowser(rawOutToken)
+        ? { address: SWAP_COFFEE_NATIVE_RAW, symbol: 'TON', verification: 'WHITELISTED', mintable: false }
+        : (input?.outputJettonMeta || null);
+
+      const inputAudit = auditTokensDbJettonBrowser(inMeta, input?.snapshotInputAsset || null, policy);
+      const outputAudit = auditTokensDbJettonBrowser(outMeta, input?.snapshotOutputAsset || null, policy);
+
+      addCheck('INPUT_JETTON_TRUST', inputAudit.verdict, { symbol: inputAudit.symbol, verification: inputAudit.verification, trustScore: inputAudit.trustScore }, `WHITELISTED & trust >= ${policy.cautionTrustScoreMin}`, inputAudit.redlines[0] || `Input ${inputAudit.symbol}: ${inputAudit.verification}, trust=${inputAudit.trustScore ?? 'n/a'} (${inputAudit.flags.join(', ') || 'CLEAN'})`);
+      addCheck('OUTPUT_JETTON_TRUST', outputAudit.verdict, { symbol: outputAudit.symbol, verification: outputAudit.verification, trustScore: outputAudit.trustScore }, `WHITELISTED & trust >= ${policy.cautionTrustScoreMin}`, outputAudit.redlines[0] || `Output ${outputAudit.symbol}: ${outputAudit.verification}, trust=${outputAudit.trustScore ?? 'n/a'} (${outputAudit.flags.join(', ') || 'CLEAN'})`);
 
       const hasBlock = checks.some((c) => c.status === 'BLOCK');
       const hasCaution = checks.some((c) => c.status === 'CAUTION');
       const verdict = hasBlock ? 'BLOCK' : hasCaution ? 'CAUTION' : 'ALLOW';
       const winVenue = verdict === 'BLOCK' ? null : recommendedVenue;
 
+      const metrics = {
+        inputAmount,
+        slippageBps,
+        stonfiOutputAmount: stonfiNorm.valid ? stonfiNorm.outputAmount : null,
+        swapCoffeeOutputAmount: coffeeNorm.valid ? coffeeNorm.outputAmount : null,
+        spreadDeltaPct,
+        spreadDeltaBps,
+        outputAdvantagePct,
+        stonfiPriceImpactPct: stonfiNorm.valid ? stonfiNorm.priceImpactPct : null,
+        swapCoffeePriceImpactPct: coffeeNorm.valid ? coffeeNorm.priceImpactPct : null,
+        swapCoffeeMaxHops: coffeeNorm.valid ? coffeeNorm.maxHops : null,
+        swapCoffeeSplits: coffeeNorm.valid ? coffeeNorm.splitCount : null,
+        swapCoffeeDexes: coffeeNorm.valid ? coffeeNorm.dexes : [],
+        swapCoffeeRecommendedGasTon: coffeeNorm.valid ? coffeeNorm.recommendedGasTon : null,
+        stonfiRecommendedGasTon: stonfiNorm.valid ? stonfiNorm.recommendedGasTon : null,
+      };
+
       const receiptBody = {
         schema: 'ton-omniston-ai-guard/cross-aggregator-receipt/v1.1',
-        inputToken,
-        outputToken,
+        inputToken: rawInToken || null,
+        outputToken: rawOutToken || null,
         verdict,
         allowSignature: verdict === 'ALLOW',
         recommendedVenue: winVenue,
-        metrics: {
-          inputAmount,
-          slippageBps,
-          stonfiOutputAmount: stonfi ? stonfi.outputAmount : null,
-          swapCoffeeOutputAmount: swapCoffee ? swapCoffee.outputAmount : null,
-          spreadDeltaPct,
-        },
+        metrics,
         checks,
-        evaluatedAtSec: Math.floor(Date.now() / 1000),
+        evaluatedAtSec: nowSec,
       };
+
+      return { verdict, winVenue, stonfiNorm: stonfiNorm.valid ? stonfiNorm : null, coffeeNorm: coffeeNorm.valid ? coffeeNorm : null, checks, receiptBody };
+    }
+
+    async function renderCrossComparison(evalInput, modeLabel) {
+      $('crossModePill').textContent = modeLabel;
+      const { verdict, winVenue, stonfiNorm, coffeeNorm, checks, receiptBody } = evaluateCrossComparisonBrowser(evalInput);
       const receiptHash = await sha256Hex(stableStringify(receiptBody));
       LAST_CROSS_RECEIPT = { ...receiptBody, receiptHash };
 
@@ -908,13 +1525,13 @@
         return `<div class="venue-card ${isWin ? 'winner' : ''}">
           <div class="venue-title"><span>${esc(title)}</span>${isWin ? '<span class="badge badge-ALLOW">RECOMMENDED</span>' : '<span class="pill" style="padding:2px 7px;font-size:10px;">QUOTE</span>'}</div>
           <div class="venue-stat"><span>Output</span><strong>${Number(q.outputAmount).toLocaleString(undefined, { maximumFractionDigits: 6 })}</strong></div>
-          <div class="venue-stat"><span>Price Impact</span><strong>${Number(q.priceImpactPct).toFixed(3)}%</strong></div>
-          <div class="venue-stat"><span>Hops / Splits</span><strong>${q.maxHops || 1}h / ${q.splits || 1}s</strong></div>
-          <div class="venue-stat"><span>Est. Gas</span><strong>${q.gasTon ?? 0.3} TON</strong></div>
+          <div class="venue-stat"><span>Price Impact</span><strong>${q.priceImpactKnown === false ? 'unpriced' : Number(q.priceImpactPct).toFixed(3) + '%'}</strong></div>
+          <div class="venue-stat"><span>Hops / Splits</span><strong>${(q.maxHops || q.routeHops || 1)}h / ${(q.splitCount || 1)}s</strong></div>
+          <div class="venue-stat"><span>Est. Gas</span><strong>${q.recommendedGasTon ?? 0.3} TON</strong></div>
         </div>`;
       };
 
-      $('crossVenueGrid').innerHTML = renderVenueCard('STON.fi / Omniston', 'stonfi', stonfi) + renderVenueCard('swap.coffee Aggregator', 'swap.coffee', swapCoffee);
+      $('crossVenueGrid').innerHTML = renderVenueCard('STON.fi / Omniston', 'stonfi', stonfiNorm) + renderVenueCard('swap.coffee Aggregator', 'swap.coffee', coffeeNorm);
       $('crossChecksList').innerHTML = checks.map((c) => `
         <div class="check-row">
           <span class="cid">${esc(c.id)}</span>
@@ -925,30 +1542,6 @@
       $('crossReceiptPre').textContent = JSON.stringify(LAST_CROSS_RECEIPT, null, 2);
     }
 
-    function evalJettonForCross(snapAsset, tokensDb) {
-      if (!snapAsset && !tokensDb) return { verdict: 'BLOCK', detail: 'Missing token metadata' };
-      const addr = snapAsset?.contract_address || tokensDb?.address || '';
-      if (addr === NATIVE_TON_ADDR || snapAsset?.kind === 'Ton') {
-        return { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' };
-      }
-      const sym = tokensDb?.symbol || snapAsset?.symbol || 'TOKEN';
-      const verif = String(tokensDb?.verification || snapAsset?.verification || 'UNKNOWN').toUpperCase();
-      const isWhite = verif === 'WHITELISTED' || verif === 'WHITELIST';
-      const mintable = Boolean(tokensDb?.mintable ?? snapAsset?.mintable);
-      const trust = tokensDb?.market_stats?.trust_score ?? null;
-      const blacklisted = verif === 'BLACKLISTED' || Boolean(snapAsset?.blacklisted);
-
-      if (blacklisted) return { verdict: 'BLOCK', detail: `${sym}: BLACKLISTED token` };
-      if (trust !== null && Number(trust) < 25) return { verdict: 'BLOCK', detail: `${sym}: Critical low TokensDB trust_score (${trust}/100)` };
-      if (!isWhite && mintable && !CANONICAL_MINTABLE_SET.has(addr)) {
-        return { verdict: 'BLOCK', detail: `${sym}: Unverified (${verif}) with active mintable authority` };
-      }
-      if (!isWhite || (trust !== null && Number(trust) < 60) || (mintable && !CANONICAL_MINTABLE_SET.has(addr))) {
-        return { verdict: 'CAUTION', detail: `${sym}: ${verif}, mintable=${mintable}, trust=${trust ?? 'n/a'}` };
-      }
-      return { verdict: 'ALLOW', detail: `${sym}: WHITELISTED, trust=${trust ?? '100'}` };
-    }
-
     async function runCrossLive() {
       if (!SNAPSHOT) return;
       const inAddr = $('crossInSelect').value;
@@ -956,25 +1549,47 @@
       const amount = Number($('crossAmountInput').value);
       const slipBps = Number($('crossSlipInput').value);
 
-      const inSnap = SNAPSHOT.jettons.find((j) => j.contract_address === inAddr);
-      const outSnap = SNAPSHOT.jettons.find((j) => j.contract_address === outAddr);
-      const inDec = Number(inSnap?.decimals ?? 9);
-      const outDec = Number(outSnap?.decimals ?? 9);
+      const inSnap = SNAPSHOT.jettons.find((j) => j.contract_address === inAddr) || null;
+      const outSnap = SNAPSHOT.jettons.find((j) => j.contract_address === outAddr) || null;
+      const inDec = Number.isInteger(inSnap?.decimals) ? inSnap.decimals : 9;
+      const outDec = Number.isInteger(outSnap?.decimals) ? outSnap.decimals : 9;
+
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 1e15 || !Number.isFinite(slipBps) || slipBps < 0 || slipBps > 10000 || normalizeTonAddressKey(inAddr) === normalizeTonAddressKey(outAddr)) {
+        await renderCrossComparison({ inputToken: inAddr, outputToken: outAddr, inputAmount: amount, slippageBps: slipBps, inputDecimals: inDec, outputDecimals: outDec, snapshotInputAsset: inSnap, snapshotOutputAsset: outSnap }, 'Blocked: Invalid input bounds');
+        return;
+      }
+      const units = humanToUnitsStr(amount, inDec);
+      if (!units) {
+        await renderCrossComparison({ inputToken: inAddr, outputToken: outAddr, inputAmount: 0, slippageBps: slipBps, inputDecimals: inDec, outputDecimals: outDec, snapshotInputAsset: inSnap, snapshotOutputAsset: outSnap }, 'Blocked: Amount rounds down to 0 atomic units');
+        return;
+      }
 
       $('crossModePill').textContent = 'Mode: Fetching live APIs...';
-      let stonfi = null;
-      let swapCoffee = null;
+      let stonfiQuote = null;
+      let swapCoffeeRoute = null;
+      let inTokensDb = null;
       let outTokensDb = null;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
       try {
-        const units = amount > 0 && Number.isFinite(amount) ? humanToUnitsStr(amount, inDec) : '0';
         const slipTol = (Math.max(1, slipBps) / 10000).toFixed(4);
-        const coffeeIn = inAddr === NATIVE_TON_ADDR ? 'native' : inAddr;
-        const coffeeOut = outAddr === NATIVE_TON_ADDR ? 'native' : outAddr;
+        const coffeeIn = isNativeTonBrowser(inAddr) ? 'native' : inAddr;
+        const coffeeOut = isNativeTonBrowser(outAddr) ? 'native' : outAddr;
 
-        const [stonRes, coffeeRes, tokRes] = await Promise.allSettled([
-          fetch(`https://api.ston.fi/v1/swap/simulate?offer_address=${encodeURIComponent(inAddr)}&ask_address=${encodeURIComponent(outAddr)}&units=${units}&slippage_tolerance=${slipTol}`, { method: 'POST' }),
-          fetch('https://backend.swap.coffee/v1/route', {
+        // Run STON.fi in parallel while pacing *.swap.coffee calls (>= 1.05s interval) to respect public 1 req/s rate limit
+        const stonPromise = fetch(`https://api.ston.fi/v1/swap/simulate?offer_address=${encodeURIComponent(inAddr)}&ask_address=${encodeURIComponent(outAddr)}&units=${units}&slippage_tolerance=${slipTol}`, { method: 'POST' });
+        const coffeeFlow = (async () => {
+          if (!isNativeTonBrowser(inAddr)) {
+            const ir = await fetch(`https://tokens.swap.coffee/api/v3/jettons/${encodeURIComponent(inAddr)}`);
+            if (ir.ok) inTokensDb = await ir.json();
+            await sleep(1050);
+          }
+          if (!isNativeTonBrowser(outAddr)) {
+            const or = await fetch(`https://tokens.swap.coffee/api/v3/jettons/${encodeURIComponent(outAddr)}`);
+            if (or.ok) outTokensDb = await or.json();
+            await sleep(1050);
+          }
+          const rr = await fetch('https://backend.swap.coffee/v1/route', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -984,103 +1599,102 @@
               max_length: 4,
               max_splits: 4,
             }),
-          }),
-          outAddr === NATIVE_TON_ADDR
-            ? Promise.resolve(null)
-            : fetch(`https://tokens.swap.coffee/api/v3/jettons/${encodeURIComponent(outAddr)}`),
-        ]);
+          });
+          if (rr.ok) swapCoffeeRoute = await rr.json();
+        })();
 
+        const [stonRes] = await Promise.allSettled([stonPromise, coffeeFlow]);
         if (stonRes.status === 'fulfilled' && stonRes.value.ok) {
           const sj = await stonRes.value.json();
-          if (sj && Number(sj.ask_units) > 0) {
-            stonfi = {
-              outputAmount: Number(sj.ask_units) / (10 ** outDec),
-              priceImpactPct: Math.abs(Number(sj.price_impact || 0)) * 100,
-              maxHops: 1,
-              splits: 1,
-              gasTon: sj.gas_params?.gas_budget ? Number(sj.gas_params.gas_budget) / 1e9 : 0.25,
-            };
-          }
-        }
-        if (coffeeRes.status === 'fulfilled' && coffeeRes.value.ok) {
-          const cj = await coffeeRes.value.json();
-          if (cj && Number(cj.output_amount) > 0 && Array.isArray(cj.paths) && cj.paths.length > 0) {
-            const rawImp = Number(cj.price_impact || 0);
-            swapCoffee = {
-              outputAmount: Number(cj.output_amount),
-              priceImpactPct: rawImp < 0 ? Math.abs(rawImp) * 100 : 0,
-              maxHops: countMaxHops(cj.paths),
-              splits: cj.paths.length,
-              dexes: collectDexes(cj.paths),
-              gasTon: Number(cj.recommended_gas || 0.3),
-              allFulfilled: true,
-            };
-          }
-        }
-        if (tokRes.status === 'fulfilled' && tokRes.value && tokRes.value.ok) {
-          outTokensDb = await tokRes.value.json();
+          if (sj && Number(sj.ask_units) > 0) stonfiQuote = sj;
         }
       } catch {
         // Handled fail-closed below
       }
 
-      const statusNote = `Live: STON.fi=${stonfi ? 'OK' : 'ERR'} · swap.coffee=${swapCoffee ? 'OK' : 'ERR'}`;
+      const statusNote = `Live: STON.fi=${stonfiQuote ? 'OK' : 'ERR'} · swap.coffee=${swapCoffeeRoute ? 'OK' : 'ERR'}`;
       await renderCrossComparison({
-        inputToken: inSnap?.symbol || inAddr,
-        outputToken: outSnap?.symbol || outAddr,
+        inputToken: inAddr,
+        outputToken: outAddr,
         inputAmount: amount,
         slippageBps: slipBps,
-        stonfi,
-        swapCoffee,
-        inputAudit: evalJettonForCross(inSnap, null),
-        outputAudit: evalJettonForCross(outSnap, outTokensDb),
+        inputDecimals: Number.isInteger(inTokensDb?.decimals) ? inTokensDb.decimals : inDec,
+        outputDecimals: Number.isInteger(outTokensDb?.decimals) ? outTokensDb.decimals : outDec,
+        stonfiQuote,
+        swapCoffeeRoute,
+        inputJettonMeta: inTokensDb,
+        outputJettonMeta: outTokensDb,
+        snapshotInputAsset: inSnap,
+        snapshotOutputAsset: outSnap,
       }, statusNote);
     }
 
     async function runCrossFixture(kind) {
+      const USDT_EQ = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+      const STON_EQ = 'EQA2kCVNwVsil2EM2mB0SkXytxCqQjS4mttjDpnXmwG9T6bO';
+      const NOT_EQ = 'EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT';
+      const usdtMeta = { address: '0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe', symbol: 'USDT', decimals: 6, mintable: true, verification: 'WHITELISTED', market_stats: { holders_count: 3182367, tvl_usd: 15321563, trust_score: 100 }, labels: [] };
+      const mkLeg = (dex, inp, outp, next) => ({ dex, swap: { result: 'fully_fulfilled', input_amount: inp, output_amount: outp }, ...(next ? { next } : {}) });
+
       if (kind === 'allow') {
         await renderCrossComparison({
-          inputToken: 'TON',
-          outputToken: 'USD₮',
+          inputToken: NATIVE_TON_ADDR,
+          outputToken: USDT_EQ,
           inputAmount: 100,
           slippageBps: 100,
-          stonfi: { outputAmount: 78.8316, priceImpactPct: 0.04, maxHops: 1, splits: 1, gasTon: 0.185 },
-          swapCoffee: { outputAmount: 78.9458, priceImpactPct: 0.16, maxHops: 1, splits: 1, dexes: ['stonfi_v2'], gasTon: 0.3, allFulfilled: true },
-          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
-          outputAudit: { verdict: 'ALLOW', detail: 'USD₮: WHITELISTED canonical issuer, trust=100' },
+          inputDecimals: 9,
+          outputDecimals: 6,
+          stonfiQuote: { inputAmount: 100, outputAmount: 78.8316, priceImpactPct: 0.04, recommendedGasTon: 0.185 },
+          swapCoffeeRoute: { input_amount: 100, output_amount: 78.9458, price_impact: -0.0016, recommended_gas: 0.3, paths: [mkLeg('stonfi_v2', 100, 78.9458)] },
+          outputJettonMeta: usdtMeta,
         }, 'Fixture: Tight Spread ALLOW');
       } else if (kind === 'divergence') {
         await renderCrossComparison({
-          inputToken: 'TON',
-          outputToken: 'STON',
+          inputToken: NATIVE_TON_ADDR,
+          outputToken: STON_EQ,
           inputAmount: 5000,
           slippageBps: 100,
-          stonfi: { outputAmount: 11850.0, priceImpactPct: 2.95, maxHops: 1, splits: 1, gasTon: 0.3 },
-          swapCoffee: { outputAmount: 12526.4, priceImpactPct: 0.85, maxHops: 2, splits: 2, dexes: ['stonfi_v2', 'dedust'], gasTon: 0.6, allFulfilled: true },
-          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
-          outputAudit: { verdict: 'CAUTION', detail: 'STON: WHITELISTED, mintable=true, trust=100' },
+          inputDecimals: 9,
+          outputDecimals: 9,
+          stonfiQuote: { inputAmount: 5000, outputAmount: 11850.0, priceImpactPct: 2.95, recommendedGasTon: 0.3 },
+          swapCoffeeRoute: { input_amount: 5000, output_amount: 12526.4, price_impact: -0.0085, recommended_gas: 0.6, paths: [mkLeg('stonfi_v2', 3000, 7515.8), mkLeg('dedust', 2000, 2000, [mkLeg('stonfi_v2', 2000, 5010.6)])] },
+          outputJettonMeta: { address: STON_EQ, symbol: 'STON', decimals: 9, mintable: true, verification: 'WHITELISTED', market_stats: { holders_count: 68000, tvl_usd: 1450000, trust_score: 100 }, labels: [] },
         }, 'Fixture: 5.4% Spread Divergence BLOCK');
       } else if (kind === 'multihop') {
         await renderCrossComparison({
-          inputToken: 'USD₮',
-          outputToken: 'NOT',
+          inputToken: USDT_EQ,
+          outputToken: NOT_EQ,
           inputAmount: 2500,
           slippageBps: 120,
-          stonfi: { outputAmount: 1412000, priceImpactPct: 0.62, maxHops: 1, splits: 1, gasTon: 0.25 },
-          swapCoffee: { outputAmount: 1419800, priceImpactPct: 0.54, maxHops: 3, splits: 4, dexes: ['stonfi_v2', 'dedust'], gasTon: 1.05, allFulfilled: true },
-          inputAudit: { verdict: 'ALLOW', detail: 'USD₮: WHITELISTED canonical issuer, trust=100' },
-          outputAudit: { verdict: 'ALLOW', detail: 'NOT: WHITELISTED fixed supply, trust=100' },
+          inputDecimals: 6,
+          outputDecimals: 9,
+          stonfiQuote: { inputAmount: 2500, outputAmount: 1412000, priceImpactPct: 0.62, recommendedGasTon: 0.25 },
+          swapCoffeeRoute: {
+            input_amount: 2500,
+            output_amount: 1419800,
+            price_impact: -0.0054,
+            recommended_gas: 1.05,
+            paths: [
+              mkLeg('stonfi_v2', 1000, 568000),
+              mkLeg('stonfi_v2', 600, 750, [mkLeg('dedust', 750, 340800)]),
+              mkLeg('dedust', 500, 625, [mkLeg('stonfi_v2', 625, 284000)]),
+              mkLeg('dedust', 400, 500, [mkLeg('dedust', 500, 5500, [mkLeg('stonfi_v2', 5500, 227000)])]),
+            ],
+          },
+          inputJettonMeta: usdtMeta,
+          outputJettonMeta: { address: NOT_EQ, symbol: 'NOT', decimals: 9, mintable: false, verification: 'WHITELISTED', market_stats: { holders_count: 2860000, tvl_usd: 3200000, trust_score: 100 }, labels: [] },
         }, 'Fixture: 3-Hop / 4-Split Route CAUTION');
       } else if (kind === 'unverified') {
         await renderCrossComparison({
-          inputToken: 'TON',
-          outputToken: 'PAY (Unverified)',
+          inputToken: NATIVE_TON_ADDR,
+          outputToken: '0:336f8d8527d265de1ce7262135c0cbfeb989c0acab34efd7308c9abb098e3a9f',
           inputAmount: 250,
           slippageBps: 100,
-          stonfi: { outputAmount: 350.2, priceImpactPct: 0.45, maxHops: 1, splits: 1, gasTon: 0.25 },
-          swapCoffee: { outputAmount: 351.0, priceImpactPct: 0.42, maxHops: 1, splits: 1, dexes: ['stonfi_v2'], gasTon: 0.3, allFulfilled: true },
-          inputAudit: { verdict: 'ALLOW', detail: 'TON: Native coin (WHITELISTED, trust=100)' },
-          outputAudit: { verdict: 'BLOCK', detail: 'PAY: Unverified (COMMUNITY) Jetton retains active mintable authority (trust=38)' },
+          inputDecimals: 9,
+          outputDecimals: 9,
+          stonfiQuote: { inputAmount: 250, outputAmount: 350.2, priceImpactPct: 0.45, recommendedGasTon: 0.25 },
+          swapCoffeeRoute: { input_amount: 250, output_amount: 351.0, price_impact: -0.0042, recommended_gas: 0.3, paths: [mkLeg('stonfi_v2', 250, 351.0)] },
+          outputJettonMeta: { address: '0:336f8d8527d265de1ce7262135c0cbfeb989c0acab34efd7308c9abb098e3a9f', symbol: 'PAY', decimals: 9, mintable: true, verification: 'COMMUNITY', market_stats: { holders_count: 120, tvl_usd: 45000, trust_score: 38 }, labels: [] },
         }, 'Fixture: Unverified Mintable Jetton BLOCK');
       }
     }

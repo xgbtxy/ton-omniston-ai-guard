@@ -3,7 +3,7 @@
   "name": "io.github.xgbtxy/ton-omniston-ai-guard",
   "title": "TON Omniston AI Guard MCP",
   "description": "Pre-signature STON.fi Omniston & swap.coffee cross-aggregator risk guard MCP server.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "websiteUrl": "https://xgbtxy.github.io/ton-omniston-ai-guard/",
   "repository": {
     "url": "https://github.com/xgbtxy/ton-omniston-ai-guard",
@@ -12,9 +12,9 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/xgbtxy/ton-omniston-ai-guard/releases/download/v1.1.0/ton-omniston-ai-guard-mcp.mcpb",
-      "version": "1.1.0",
-      "fileSha256": "1fc48b32650f8d6ee73c1b3e06308d1df162c2f0fc62a86afe3c9f76a4e93f89",
+      "identifier": "https://github.com/xgbtxy/ton-omniston-ai-guard/releases/download/v1.1.1/ton-omniston-ai-guard-mcp.mcpb",
+      "version": "1.1.1",
+      "fileSha256": "578d9464260bd43d3bcdf9a5b036969d4721ec77fdf83f7db991ba07eea5c869",
       "transport": {
         "type": "stdio"
       }

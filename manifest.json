@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "ton-omniston-ai-guard-mcp",
   "display_name": "TON Omniston AI Guard MCP",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Pre-signature STON.fi Omniston & swap.coffee cross-aggregator risk guard and TON Jetton/pool audit MCP server.",
   "author": {
     "name": "xgbtxy",

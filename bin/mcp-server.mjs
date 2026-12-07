@@ -23,7 +23,7 @@ const SNAPSHOT_PATH = resolve(__dirname, '..', 'docs', 'data', 'snapshot.json');
 export const MAX_FRAME_BYTES = 2 * 1024 * 1024; // 2MB hard OOM cap
 const SERVER_INFO = {
   name: 'ton-omniston-ai-guard',
-  version: '1.1.0',
+  version: '1.1.1',
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
@@ -52,7 +52,7 @@ async function fetchTonApiJetton(address, timeoutMs = 5000) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`https://tonapi.io/v2/jettons/${encodeURIComponent(clean)}`, {
-      headers: { 'User-Agent': 'ton-omniston-ai-guard/1.1.0', Accept: 'application/json' },
+      headers: { 'User-Agent': 'ton-omniston-ai-guard/1.1.1', Accept: 'application/json' },
       signal: ctrl.signal,
     });
     if (!res.ok) return null;

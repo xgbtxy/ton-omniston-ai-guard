@@ -1,6 +1,6 @@
 {
   "name": "ton-omniston-ai-guard",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Pre-signature STON.fi Omniston & swap.coffee cross-aggregator risk guard, TON Jetton auditor, and 5-tool MCP server.",
   "type": "module",
   "license": "MIT",

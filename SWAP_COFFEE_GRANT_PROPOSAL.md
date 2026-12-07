@@ -1,7 +1,7 @@
-# swap.coffee Ecosystem Grant Proposal — TON Cross-Aggregator AI Guard (`v1.1.0`)
+# swap.coffee Ecosystem Grant Proposal — TON Cross-Aggregator AI Guard (`v1.1.1`)
 
 - **Program**: swap.coffee Developer & Ecosystem Grant Program
-- **Project Name**: `TON Omniston AI Guard` (`v1.1.0` — `swap.coffee` Aggregator & TokensDB Cross-Quote Guard)
+- **Project Name**: `TON Omniston AI Guard` (`v1.1.1` — `swap.coffee` Aggregator & TokensDB Cross-Quote Guard)
 - **Repository (MIT Open Source)**: `https://github.com/xgbtxy/ton-omniston-ai-guard`
 - **Live Interactive Terminal**: `https://xgbtxy.github.io/ton-omniston-ai-guard/`
 - **Official MCP Registry (Verified Live)**: `https://registry.modelcontextprotocol.io/v0.1/servers?search=ton-omniston-ai-guard` (`io.github.xgbtxy/ton-omniston-ai-guard`, `.mcpb` bundle)
@@ -22,7 +22,7 @@ AI trading agents, Telegram bots, and MCP-enabled developer environments (Claude
 
 ---
 
-## 2. What Is Already Built & Live Today (`v1.1.0`)
+## 2. What Is Already Built & Live Today (`v1.1.1`)
 
 Rather than proposing slideware, **Milestone 1 is already shipped, tested in CI, and live in production**:
 
@@ -41,11 +41,11 @@ Rather than proposing slideware, **Milestone 1 is already shipped, tested in CI,
 ## 3. Milestone Plan ($7,500 Total in TON / USDT)
 
 ### Milestone 1 — Cross-Aggregator Risk Engine & TokensDB Verification ($2,500 in TON/USDT)
-**Status**: *Shipped & Verifiable Today (`v1.1.0`)*
-- `src/swapCoffeeGuard.mjs`: Zero-dep Node 20 ESM cross-aggregator guard integrating `backend.swap.coffee/v1/route` + `tokens.swap.coffee/api/v3/jettons` with strict adversarial input bounds and canonical SHA-256 receipts (`ALLOW` / `CAUTION` / `BLOCK`).
-- 5th MCP tool `compare_ton_aggregators` + CLI subcommand + `.mcpb` `v1.1.0` desktop bundle.
-- Live Cross-Aggregator Guard comparison UI on GitHub Pages + automated `node --test` unit, adversarial bounds, and JSON-RPC test suite in GitHub Actions CI.
-- **Verifiable Artifacts**: `https://github.com/xgbtxy/ton-omniston-ai-guard`, `https://xgbtxy.github.io/ton-omniston-ai-guard/`, and Official MCP Registry `io.github.xgbtxy/ton-omniston-ai-guard` (`v1.1.0`).
+**Status**: *Shipped & Verifiable Today (`v1.1.1`)*
+- `src/swapCoffeeGuard.mjs`: Zero-dep Node 20 ESM cross-aggregator guard integrating `backend.swap.coffee/v1/route` + `tokens.swap.coffee/api/v3/jettons` with strict adversarial input bounds, intermediate hop token screening, polite `1 req/s` pacing, and canonical SHA-256 receipts (`ALLOW` / `CAUTION` / `BLOCK`).
+- 5th MCP tool `compare_ton_aggregators` + CLI subcommand + `.mcpb` `v1.1.1` desktop bundle.
+- Live Cross-Aggregator Guard comparison UI on GitHub Pages (bit-for-bit SHA-256 receipt parity with Node) + automated `node --test` (`46/46 PASS`) unit, adversarial bounds, and JSON-RPC test suite in GitHub Actions CI.
+- **Verifiable Artifacts**: `https://github.com/xgbtxy/ton-omniston-ai-guard`, `https://xgbtxy.github.io/ton-omniston-ai-guard/`, and Official MCP Registry `io.github.xgbtxy/ton-omniston-ai-guard` (`v1.1.1`).
 
 ### Milestone 2 — Live Telegram Mini App Pre-Signature Guard Widget ($2,500 in TON/USDT · 3 Weeks)
 - Build and open-source an embeddable **Telegram Mini App (TMA) + TonConnect Pre-Signature Guard Widget** (`packages/tma-guard-widget`) tailored for `swap.coffee` integrators.

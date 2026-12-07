@@ -1,0 +1,37 @@
+{
+  "name": "ton-omniston-ai-guard",
+  "version": "1.0.0",
+  "description": "Pre-signature Omniston RFQ risk guard, TON Jetton auditor, and STON.fi pool depth MCP server.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "ton-omniston-ai-guard": "./bin/mcp-server.mjs"
+  },
+  "exports": {
+    ".": "./src/guard.mjs"
+  },
+  "scripts": {
+    "refresh": "node scripts/refresh-snapshot.mjs",
+    "mcp": "node bin/mcp-server.mjs",
+    "check": "node --check src/guard.mjs && node --check scripts/refresh-snapshot.mjs && node --check bin/mcp-server.mjs && node --check tests/guard.test.mjs",
+    "test": "node --test tests/guard.test.mjs"
+  },
+  "keywords": [
+    "ton",
+    "ston-fi",
+    "omniston",
+    "defi",
+    "mcp",
+    "ai-agents",
+    "jetton",
+    "risk-guard"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xgbtxy/ton-omniston-ai-guard.git"
+  },
+  "homepage": "https://xgbtxy.github.io/ton-omniston-ai-guard/"
+}

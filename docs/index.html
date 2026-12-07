@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TON Omniston AI Guard — STON.fi Pre-Signature Risk Terminal</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0e17'/%3E%3Cpath d='M32 8L54 20V38C54 49 44 56 32 58C20 56 10 49 10 38V20L32 8Z' fill='none' stroke='%2300e5ff' stroke-width='4'/%3E%3Cpath d='M22 33L29 40L43 24' fill='none' stroke='%2310b981' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --panel-2: #111c33;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --cyan: #00e5ff;
+      --safe: #10b981;
+      --warn: #f59e0b;
+      --block: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1360px; margin: 0 auto; padding: 20px 24px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-badge {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, #0098ea, #00e5ff);
+      display: grid; place-items: center; font-weight: 800; color: #04101f; font-family: var(--mono);
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .header-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+      font-family: var(--mono);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--safe); display: inline-block; }
+    .btn {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { border-color: var(--cyan); }
+    .btn-primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    .btn-primary:hover { background: #0369a1; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px; margin: 20px 0;
+    }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi-val { font-size: 22px; font-weight: 700; font-family: var(--mono); margin-top: 4px; }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px 20px; margin-bottom: 20px;
+    }
+    .card-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 14px;
+    }
+    .card-head h2 { margin: 0; font-size: 16px; }
+    .sim-grid {
+      display: grid; grid-template-columns: 1.05fr 1.25fr; gap: 18px;
+    }
+    @media (max-width: 960px) { .sim-grid { grid-template-columns: 1fr; } }
+    .form-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+    }
+    label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    select, input[type="number"], input[type="text"] {
+      width: 100%; background: #070d1a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: var(--mono);
+    }
+    select:focus, input:focus { outline: none; border-color: var(--cyan); }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .verdict-box {
+      background: #070d1a; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    }
+    .verdict-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .badge {
+      display: inline-block; padding: 3px 9px; border-radius: 6px; font-family: var(--mono);
+      font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+    }
+    .badge-SAFE { background: rgba(16, 185, 129, 0.16); color: var(--safe); border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-WARN { background: rgba(245, 158, 11, 0.16); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-BLOCK { background: rgba(239, 68, 68, 0.16); color: var(--block); border: 1px solid rgba(239, 68, 68, 0.4); }
+    .badge-lg { font-size: 15px; padding: 5px 14px; }
+    .checks-list { margin: 12px 0; display: grid; gap: 6px; }
+    .check-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 10px; border-radius: 8px; background: var(--panel); font-size: 12px;
+    }
+    .check-row .cid { font-family: var(--mono); font-weight: 600; min-width: 140px; }
+    .check-row .cdetail { color: var(--muted); flex: 1; }
+    pre.receipt {
+      margin: 10px 0 0; background: #04070f; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-family: var(--mono); font-size: 11px; color: #a5f3fc;
+      max-height: 190px; overflow: auto;
+    }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .toolbar input[type="text"] { width: 220px; }
+    .toolbar select { width: auto; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); background: #0b1222; }
+    tr:hover td { background: rgba(0, 229, 255, 0.03); }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    .flag-chip {
+      display: inline-block; padding: 2px 6px; margin-right: 4px; border-radius: 4px;
+      font-size: 10px; font-family: var(--mono); background: #1e293b; color: #cbd5e1;
+    }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab-btn {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    .tab-btn.active { background: var(--panel-2); color: var(--cyan); border-color: var(--border); }
+    .hidden { display: none; }
+    footer {
+      margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      font-size: 12px; color: var(--muted);
+    }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: #0ea5e9; color: #04101f;
+      font-weight: 700; padding: 8px 14px; border-radius: 8px; font-size: 12px;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="brand-badge">TON</div>
+        <div>
+          <h1>TON Omniston AI Guard</h1>
+          <p>Pre-Signature RFQ Risk Guardrail, TON Jetton Authority Auditor &amp; STON.fi Pool Depth Terminal</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span class="pill" id="freshnessPill"><span class="dot"></span> Loading snapshot...</span>
+        <button class="btn" id="copyMcpBtn" title="Copy zero-dependency MCP command">Copy npx MCP</button>
+        <a class="btn" href="https://github.com/xgbtxy/ton-omniston-ai-guard" target="_blank" rel="noopener">GitHub Repo</a>
+      </div>
+    </header>
+
+    <section class="kpi-grid" id="kpiGrid">
+      <div class="kpi"><div class="kpi-label">STON.fi DEX TVL</div><div class="kpi-val" id="kpiTvl">--</div><div class="kpi-sub" id="kpiPoolsTotal">--</div></div>
+      <div class="kpi"><div class="kpi-label">STON.fi 24h Volume</div><div class="kpi-val" id="kpiVol">--</div><div class="kpi-sub" id="kpiTrades">--</div></div>
+      <div class="kpi"><div class="kpi-label">Tracked Top Pools</div><div class="kpi-val" id="kpiTrackedPools">--</div><div class="kpi-sub" id="kpiTrackedTvl">--</div></div>
+      <div class="kpi"><div class="kpi-label">Audited TON Jettons</div><div class="kpi-val" id="kpiJettons">--</div><div class="kpi-sub" id="kpiOnchain">--</div></div>
+      <div class="kpi"><div class="kpi-label">Mintable Jettons</div><div class="kpi-val" id="kpiMintable">--</div><div class="kpi-sub">Active mint authority</div></div>
+      <div class="kpi"><div class="kpi-label">Jetton Verdicts</div><div class="kpi-val" id="kpiVerdicts">--</div><div class="kpi-sub">SAFE / WARN / BLOCK</div></div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="sim">Omniston RFQ Guard Simulator</button>
+      <button class="tab-btn" data-tab="jettons">TON Jetton Risk Audit (<span id="tabJettonCount">0</span>)</button>
+      <button class="tab-btn" data-tab="pools">STON.fi Pool Depth Leaderboard (<span id="tabPoolCount">0</span>)</button>
+    </div>
+
+    <!-- TAB 1: SIMULATOR -->
+    <section class="card" id="tab-sim">
+      <div class="card-head">
+        <h2>Interactive Omniston RFQ Pre-Signature Guard</h2>
+        <div class="toolbar">
+          <button class="btn" id="shareUrlBtn">Copy Share URL</button>
+          <button class="btn" id="copyReceiptBtn">Copy Receipt JSON</button>
+          <button class="btn" id="downloadReceiptBtn">Download JSON</button>
+        </div>
+      </div>
+      <div class="sim-grid">
+        <div>
+          <div class="form-grid">
+            <div>
+              <label for="offerSelect">Offer Asset (Bid)</label>
+              <select id="offerSelect"></select>
+            </div>
+            <div>
+              <label for="askSelect">Ask Asset (Receive)</label>
+              <select id="askSelect"></select>
+            </div>
+            <div>
+              <label for="tradeUsdInput">Trade Size (USD)</label>
+              <input id="tradeUsdInput" type="number" min="1" step="100" value="1000" />
+            </div>
+            <div>
+              <label for="slippageInput">Slippage Cap (bps)</label>
+              <input id="slippageInput" type="number" min="1" max="5000" step="10" value="100" />
+            </div>
+            <div>
+              <label for="spreadOverrideInput">Route Spread Override (bps, optional)</label>
+              <input id="spreadOverrideInput" type="number" step="5" placeholder="Auto (AMM impact + fee)" />
+            </div>
+            <div>
+              <label for="quoteAgeInput">Quote Age (seconds)</label>
+              <input id="quoteAgeInput" type="number" min="0" max="3600" step="5" value="12" />
+            </div>
+          </div>
+          <div class="presets">
+            <button class="btn btn-primary" id="runSimBtn">Evaluate Quote</button>
+            <button class="btn" data-preset="normal">Normal $1k TON&rarr;USDt</button>
+            <button class="btn" data-preset="whale">Whale $250k Impact</button>
+            <button class="btn" data-preset="slippage">Slippage 450 bps</button>
+            <button class="btn" data-preset="stale">Stale Quote 360s</button>
+          </div>
+          <p class="muted" style="font-size:12px; margin-top:14px;">
+            Compatible with <code>@ston-fi/omniston-sdk</code> RFQ Quote fields. Deterministic guardrails evaluate AMM price impact, route spread vs reference price, pool TVL depth, Jetton mintable/admin authority, slippage ceiling, and quote staleness before any AI agent signs a TON transaction.
+          </p>
+        </div>
+        <div class="verdict-box">
+          <div class="verdict-header">
+            <div>
+              <span class="badge badge-lg badge-SAFE" id="simVerdictBadge">SAFE</span>
+              <span class="mono muted" id="simSignStatus" style="margin-left:8px; font-size:12px;">allowSignature: true</span>
+            </div>
+            <span class="mono muted" id="simHashShort" style="font-size:11px;">sha256: --</span>
+          </div>
+          <div class="checks-list" id="simChecksList"></div>
+          <pre class="receipt" id="simReceiptPre">{}</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: JETTONS -->
+    <section class="card hidden" id="tab-jettons">
+      <div class="card-head">
+        <h2>TON Jetton On-Chain Risk Audit</h2>
+        <div class="toolbar">
+          <input type="text" id="jettonSearch" placeholder="Search symbol or EQ..." />
+          <select id="jettonVerdictFilter">
+            <option value="ALL">All Verdicts</option>
+            <option value="SAFE">SAFE</option>
+            <option value="WARN">WARN</option>
+            <option value="BLOCK">BLOCK</option>
+          </select>
+          <label style="display:inline-flex; align-items:center; gap:6px; margin:0; text-transform:none; font-size:12px; cursor:pointer;">
+            <input type="checkbox" id="mintableOnlyChk" /> Mintable Only
+          </label>
+          <button class="btn" id="exportJettonsCsv">Export CSV</button>
+          <button class="btn" id="exportJettonsJson">Export JSON</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th>Verification</th>
+              <th>Mintable / Admin</th>
+              <th>Holders</th>
+              <th>DEX Price</th>
+              <th>Pool TVL</th>
+              <th>Risk Score</th>
+              <th>Verdict</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody id="jettonTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 3: POOLS -->
+    <section class="card hidden" id="tab-pools">
+      <div class="card-head">
+        <h2>STON.fi Pool Depth &amp; Price Impact Leaderboard</h2>
+        <div class="toolbar">
+          <input type="text" id="poolSearch" placeholder="Search pair or pool EQ..." />
+          <select id="poolSort">
+            <option value="tvl">Sort: TVL (High-Low)</option>
+            <option value="vol">Sort: 24h Volume</option>
+            <option value="impact">Sort: $10k Impact (Low-High)</option>
+            <option value="apy">Sort: 7d APY</option>
+          </select>
+          <button class="btn" id="exportPoolsCsv">Export CSV</button>
+          <button class="btn" id="exportPoolsJson">Export JSON</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Pair</th>
+              <th>TVL (USD)</th>
+              <th>24h Volume</th>
+              <th>Fee (bps)</th>
+              <th>$10k Impact</th>
+              <th>24h Turnover</th>
+              <th>7d APY</th>
+              <th>Depth Verdict</th>
+            </tr>
+          </thead>
+          <tbody id="poolTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <div>Data sources: STON.fi REST API v1 (<code>api.ston.fi</code>) &amp; TonAPI v2 / TonCenter v3. Refreshed daily via GitHub Actions.</div>
+      <div>MIT License &middot; <a href="./data/snapshot.json" target="_blank">Raw snapshot.json</a></div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast">Copied</div>
+
+  <script>
+    const POLICY = {
+      maxSlippageBps: 150,
+      hardBlockSlippageBps: 300,
+      warnPriceImpactBps: 100,
+      blockPriceImpactBps: 350,
+      warnRouteSpreadBps: 80,
+      blockRouteSpreadBps: 250,
+      minPoolTvlUsd: 25000,
+      hardMinPoolTvlUsd: 5000,
+      maxTradeToTvlRatio: 0.05,
+      blockTradeToTvlRatio: 0.15,
+      maxQuoteAgeSec: 90,
+      blockQuoteAgeSec: 300,
+    };
+
+    let SNAPSHOT = null;
+    let LAST_RECEIPT = null;
+
+    const $ = (id) => document.getElementById(id);
+    const fmtUsd = (n) => {
+      const v = Number(n || 0);
+      if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+      if (v >= 1e6) return '$' + (v / 1e6).toFixed(2) + 'M';
+      if (v >= 1e3) return '$' + (v / 1e3).toFixed(1) + 'K';
+      return '$' + v.toFixed(2);
+    };
+    const fmtPrice = (n) => {
+      const v = Number(n || 0);
+      if (v <= 0) return '--';
+      if (v >= 1) return '$' + v.toFixed(4);
+      if (v >= 0.0001) return '$' + v.toFixed(6);
+      return '$' + v.toExponential(2);
+    };
+    const shortAddr = (a) => (a && a.length > 12 ? a.slice(0, 6) + '...' + a.slice(-4) : (a || '--'));
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
+    async function sha256Hex(str) {
+      if (window.crypto && window.crypto.subtle) {
+        const buf = new TextEncoder().encode(str);
+        const hash = await window.crypto.subtle.digest('SHA-256', buf);
+        return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      }
+      return 'unavailable-non-https';
+    }
+
+    function downloadFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function toCsv(rows) {
+      if (!rows.length) return '';
+      const cols = Object.keys(rows[0]);
+      const escapeCell = (v) => {
+        const s = Array.isArray(v) ? v.join('|') : String(v ?? '');
+        return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      };
+      return [cols.join(','), ...rows.map((r) => cols.map((c) => escapeCell(r[c])).join(','))].join('\n');
+    }
+
+    function renderKpis(snap) {
+      const ds = snap.dexStats || {};
+      const sm = snap.summary || {};
+      $('kpiTvl').textContent = fmtUsd(ds.dexTvlUsd);
+      $('kpiPoolsTotal').textContent = (ds.totalPoolsInApi || 0).toLocaleString() + ' total API pools';
+      $('kpiVol').textContent = fmtUsd(ds.dexVolume24hUsd);
+      $('kpiTrades').textContent = (ds.trades24h || 0).toLocaleString() + ' trades / 24h';
+      $('kpiTrackedPools').textContent = String(sm.trackedPools || 0);
+      $('kpiTrackedTvl').textContent = fmtUsd(sm.trackedPoolsTvlUsd) + ' tracked TVL';
+      $('kpiJettons').textContent = String(sm.auditedJettons || 0);
+      $('kpiOnchain').textContent = (sm.onchainVerifiedJettons || 0) + ' on-chain verified';
+      $('kpiMintable').textContent = String(sm.mintableJettons || 0);
+      $('kpiVerdicts').textContent = `${sm.safeJettons || 0} / ${sm.warnJettons || 0} / ${sm.blockJettons || 0}`;
+      $('tabJettonCount').textContent = String(sm.auditedJettons || 0);
+      $('tabPoolCount').textContent = String(sm.trackedPools || 0);
+
+      const dt = snap.generatedAt ? new Date(snap.generatedAt) : null;
+      const ageHrs = dt ? Math.max(0, (Date.now() - dt.getTime()) / 3600000).toFixed(1) : '?';
+      $('freshnessPill').innerHTML = `<span class="dot"></span> Snapshot: ${dt ? dt.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'N/A'} (${ageHrs}h ago)`;
+    }
+
+    function populateSelectors(snap) {
+      const opts = snap.jettons.map((j) => `<option value="${esc(j.contract_address)}">${esc(j.symbol)} — ${esc(j.display_name)} (${j.verdict})</option>`).join('');
+      $('offerSelect').innerHTML = opts;
+      $('askSelect').innerHTML = opts;
+
+      const ton = snap.jettons.find((j) => j.symbol === 'TON') || snap.jettons[0];
+      const usdt = snap.jettons.find((j) => j.contract_address === 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs') || snap.jettons[1] || snap.jettons[0];
+
+      const qp = new URLSearchParams(window.location.search);
+      const findByParam = (val, fallback) => {
+        if (!val) return fallback;
+        const v = val.toLowerCase();
+        return snap.jettons.find((j) => j.contract_address.toLowerCase() === v || j.symbol.toLowerCase() === v) || fallback;
+      };
+      $('offerSelect').value = findByParam(qp.get('offer'), ton).contract_address;
+      $('askSelect').value = findByParam(qp.get('ask'), usdt).contract_address;
+      if (qp.get('usd')) $('tradeUsdInput').value = qp.get('usd');
+      if (qp.get('slip')) $('slippageInput').value = qp.get('slip');
+      if (qp.get('spread')) $('spreadOverrideInput').value = qp.get('spread');
+      if (qp.get('age')) $('quoteAgeInput').value = qp.get('age');
+    }
+
+    async function runSimulation() {
+      if (!SNAPSHOT) return;
+      const offerAddr = $('offerSelect').value;
+      const askAddr = $('askSelect').value;
+      const tradeUsd = Math.max(1, Number($('tradeUsdInput').value || 1000));
+      const slippageBps = Math.max(0, Number($('slippageInput').value || 100));
+      const spreadRaw = $('spreadOverrideInput').value.trim();
+      const quoteAgeSec = Math.max(0, Number($('quoteAgeInput').value || 0));
+
+      const bidAsset = SNAPSHOT.jettons.find((j) => j.contract_address === offerAddr);
+      const askAsset = SNAPSHOT.jettons.find((j) => j.contract_address === askAddr);
+      const matchedPools = SNAPSHOT.pools
+        .filter((p) => (p.token0_address === offerAddr && p.token1_address === askAddr) || (p.token0_address === askAddr && p.token1_address === offerAddr))
+        .sort((a, b) => b.tvl_usd - a.tvl_usd);
+      const pool = matchedPools[0] || null;
+
+      const checks = [];
+      const addCheck = (id, status, detail) => checks.push({ id, status, detail });
+
+      if (offerAddr === askAddr) {
+        addCheck('QUOTE_PAIR', 'BLOCK', 'Offer and Ask assets must be distinct');
+      } else {
+        addCheck('QUOTE_PAIR', 'SAFE', `${bidAsset?.symbol || '?'} -> ${askAsset?.symbol || '?'} ($${tradeUsd.toLocaleString()})`);
+      }
+
+      if (slippageBps > POLICY.hardBlockSlippageBps) {
+        addCheck('SLIPPAGE_CAP', 'BLOCK', `Slippage ${slippageBps} bps exceeds hard block ceiling (${POLICY.hardBlockSlippageBps} bps)`);
+      } else if (slippageBps > POLICY.maxSlippageBps) {
+        addCheck('SLIPPAGE_CAP', 'WARN', `Slippage ${slippageBps} bps exceeds recommended cap (${POLICY.maxSlippageBps} bps)`);
+      } else {
+        addCheck('SLIPPAGE_CAP', 'SAFE', `Slippage ${slippageBps} bps within policy`);
+      }
+
+      let impactBps = 0;
+      let feeBps = 30;
+      if (pool) {
+        const oneSide = pool.tvl_usd / 2;
+        impactBps = Math.round((tradeUsd / (oneSide + tradeUsd)) * 100000) / 10;
+        feeBps = Number(pool.lp_fee || 20) + Number(pool.protocol_fee || 10);
+        const ratio = tradeUsd / pool.tvl_usd;
+        if (pool.tvl_usd < POLICY.hardMinPoolTvlUsd || impactBps > POLICY.blockPriceImpactBps || ratio > POLICY.blockTradeToTvlRatio) {
+          addCheck('POOL_DEPTH_IMPACT', 'BLOCK', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
+        } else if (pool.tvl_usd < POLICY.minPoolTvlUsd || impactBps > POLICY.warnPriceImpactBps || ratio > POLICY.maxTradeToTvlRatio) {
+          addCheck('POOL_DEPTH_IMPACT', 'WARN', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps (${(ratio * 100).toFixed(1)}% of TVL)`);
+        } else {
+          addCheck('POOL_DEPTH_IMPACT', 'SAFE', `Direct pool TVL ${fmtUsd(pool.tvl_usd)}, est. impact ${impactBps} bps`);
+        }
+      } else {
+        addCheck('POOL_DEPTH_IMPACT', 'WARN', 'No direct STON.fi pool in top-120 snapshot (multi-hop Omniston RFQ routing required)');
+      }
+
+      const routeSpreadBps = spreadRaw !== '' ? Number(spreadRaw) : Math.round((impactBps + feeBps) * 10) / 10;
+      if (routeSpreadBps > POLICY.blockRouteSpreadBps) {
+        addCheck('ROUTE_SPREAD', 'BLOCK', `Route spread ${routeSpreadBps} bps exceeds hard block limit (${POLICY.blockRouteSpreadBps} bps)`);
+      } else if (routeSpreadBps > POLICY.warnRouteSpreadBps) {
+        addCheck('ROUTE_SPREAD', 'WARN', `Route spread ${routeSpreadBps} bps exceeds warn threshold (${POLICY.warnRouteSpreadBps} bps)`);
+      } else {
+        addCheck('ROUTE_SPREAD', 'SAFE', `Route spread ${routeSpreadBps} bps within normal bounds`);
+      }
+
+      if (quoteAgeSec > POLICY.blockQuoteAgeSec) {
+        addCheck('QUOTE_FRESHNESS', 'BLOCK', `Quote age ${quoteAgeSec}s exceeds hard staleness limit (${POLICY.blockQuoteAgeSec}s)`);
+      } else if (quoteAgeSec > POLICY.maxQuoteAgeSec) {
+        addCheck('QUOTE_FRESHNESS', 'WARN', `Quote age ${quoteAgeSec}s exceeds recommended freshness (${POLICY.maxQuoteAgeSec}s)`);
+      } else {
+        addCheck('QUOTE_FRESHNESS', 'SAFE', `Quote is fresh (${quoteAgeSec}s old)`);
+      }
+
+      if (bidAsset) {
+        addCheck('BID_JETTON_RISK', bidAsset.verdict, `${bidAsset.symbol}: score ${bidAsset.risk_score}/100 (${(bidAsset.flags || []).join(', ') || 'CLEAN'})`);
+      }
+      if (askAsset) {
+        addCheck('ASK_JETTON_RISK', askAsset.verdict, `${askAsset.symbol}: score ${askAsset.risk_score}/100 (${(askAsset.flags || []).join(', ') || 'CLEAN'})`);
+      }
+
+      const hasBlock = checks.some((c) => c.status === 'BLOCK');
+      const hasWarn = checks.some((c) => c.status === 'WARN');
+      const verdict = hasBlock ? 'BLOCK' : hasWarn ? 'WARN' : 'SAFE';
+
+      const receiptBody = {
+        schema: 'ton-omniston-ai-guard/receipt/v1',
+        bidAsset: bidAsset?.symbol || offerAddr,
+        askAsset: askAsset?.symbol || askAddr,
+        verdict,
+        allowSignature: verdict === 'SAFE',
+        metrics: { tradeUsd, slippageBps, routeSpreadBps, estimatedPoolImpactBps: impactBps, quoteAgeSec },
+        checks,
+        evaluatedAt: new Date().toISOString(),
+      };
+      const receiptHash = await sha256Hex(JSON.stringify(receiptBody));
+      LAST_RECEIPT = { ...receiptBody, receiptHash };
+
+      const badge = $('simVerdictBadge');
+      badge.textContent = verdict;
+      badge.className = `badge badge-lg badge-${verdict}`;
+      $('simSignStatus').textContent = `allowSignature: ${verdict === 'SAFE'}`;
+      $('simHashShort').textContent = `sha256: ${receiptHash.slice(0, 16)}...`;
+
+      $('simChecksList').innerHTML = checks.map((c) => `
+        <div class="check-row">
+          <span class="cid">${esc(c.id)}</span>
+          <span class="cdetail">${esc(c.detail)}</span>
+          <span class="badge badge-${c.status}">${c.status}</span>
+        </div>
+      `).join('');
+      $('simReceiptPre').textContent = JSON.stringify(LAST_RECEIPT, null, 2);
+    }
+
+    function getFilteredJettons() {
+      const q = $('jettonSearch').value.trim().toLowerCase();
+      const v = $('jettonVerdictFilter').value;
+      const mintOnly = $('mintableOnlyChk').checked;
+      return (SNAPSHOT?.jettons || []).filter((j) => {
+        if (v !== 'ALL' && j.verdict !== v) return false;
+        if (mintOnly && !j.mintable) return false;
+        if (q && !`${j.symbol} ${j.display_name} ${j.contract_address}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderJettonTable() {
+      const rows = getFilteredJettons();
+      $('jettonTableBody').innerHTML = rows.map((j) => `
+        <tr>
+          <td><strong>${esc(j.symbol)}</strong> <span class="muted mono" style="font-size:11px;">${esc(shortAddr(j.contract_address))}</span></td>
+          <td class="mono">${esc(j.verification || 'unknown')}</td>
+          <td class="mono">${j.mintable ? '<span style="color:var(--warn)">mintable</span>' : 'fixed'}${j.admin_address ? ' / admin' : ''}</td>
+          <td class="mono">${j.holders_count !== null && j.holders_count !== undefined ? Number(j.holders_count).toLocaleString() : '--'}</td>
+          <td class="mono">${fmtPrice(j.dex_price_usd)}</td>
+          <td class="mono">${fmtUsd(j.aggregate_pool_tvl_usd)}</td>
+          <td class="mono">${j.risk_score}/100</td>
+          <td><span class="badge badge-${j.verdict}">${j.verdict}</span></td>
+          <td>${(j.flags || []).map((f) => `<span class="flag-chip">${esc(f)}</span>`).join('') || '<span class="muted">--</span>'}</td>
+        </tr>
+      `).join('');
+    }
+
+    function getFilteredPools() {
+      const q = $('poolSearch').value.trim().toLowerCase();
+      const sort = $('poolSort').value;
+      const list = (SNAPSHOT?.pools || []).filter((p) => {
+        if (q && !`${p.pair} ${p.address} ${p.token0_symbol} ${p.token1_symbol}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (sort === 'vol') list.sort((a, b) => b.volume_24h_usd - a.volume_24h_usd);
+      else if (sort === 'impact') list.sort((a, b) => a.impact_10k_bps - b.impact_10k_bps);
+      else if (sort === 'apy') list.sort((a, b) => b.apy_7d - a.apy_7d);
+      else list.sort((a, b) => b.tvl_usd - a.tvl_usd);
+      return list;
+    }
+
+    function renderPoolTable() {
+      const rows = getFilteredPools();
+      $('poolTableBody').innerHTML = rows.map((p) => `
+        <tr>
+          <td><strong>${esc(p.pair)}</strong> <span class="muted mono" style="font-size:11px;">${esc(shortAddr(p.address))}</span></td>
+          <td class="mono">${fmtUsd(p.tvl_usd)}</td>
+          <td class="mono">${fmtUsd(p.volume_24h_usd)}</td>
+          <td class="mono">${Number(p.lp_fee || 0) + Number(p.protocol_fee || 0)} bps</td>
+          <td class="mono">${p.impact_10k_bps} bps</td>
+          <td class="mono">${(Number(p.turnover_24h || 0) * 100).toFixed(1)}%</td>
+          <td class="mono">${Number(p.apy_7d || 0).toFixed(2)}%</td>
+          <td><span class="badge badge-${p.depth_verdict}">${p.depth_verdict}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.tab;
+        ['sim', 'jettons', 'pools'].forEach((t) => {
+          $('tab-' + t).classList.toggle('hidden', t !== target);
+        });
+      });
+    });
+
+    // Presets
+    document.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.preset;
+        $('spreadOverrideInput').value = '';
+        if (p === 'normal') { $('tradeUsdInput').value = 1000; $('slippageInput').value = 100; $('quoteAgeInput').value = 12; }
+        if (p === 'whale') { $('tradeUsdInput').value = 250000; $('slippageInput').value = 100; $('quoteAgeInput').value = 15; }
+        if (p === 'slippage') { $('tradeUsdInput').value = 2500; $('slippageInput').value = 450; $('quoteAgeInput').value = 10; }
+        if (p === 'stale') { $('tradeUsdInput').value = 1000; $('slippageInput').value = 80; $('quoteAgeInput').value = 360; }
+        runSimulation();
+      });
+    });
+
+    $('runSimBtn').addEventListener('click', runSimulation);
+    ['offerSelect', 'askSelect', 'tradeUsdInput', 'slippageInput', 'spreadOverrideInput', 'quoteAgeInput'].forEach((id) => {
+      $(id).addEventListener('change', runSimulation);
+    });
+    ['jettonSearch', 'jettonVerdictFilter', 'mintableOnlyChk'].forEach((id) => {
+      $(id).addEventListener('input', renderJettonTable);
+      $(id).addEventListener('change', renderJettonTable);
+    });
+    ['poolSearch', 'poolSort'].forEach((id) => {
+      $(id).addEventListener('input', renderPoolTable);
+      $(id).addEventListener('change', renderPoolTable);
+    });
+
+    $('copyMcpBtn').addEventListener('click', async () => {
+      await navigator.clipboard.writeText('npx -y github:xgbtxy/ton-omniston-ai-guard');
+      showToast('Copied MCP npx command');
+    });
+    $('copyReceiptBtn').addEventListener('click', async () => {
+      if (!LAST_RECEIPT) return;
+      await navigator.clipboard.writeText(JSON.stringify(LAST_RECEIPT, null, 2));
+      showToast('Copied SHA-256 Receipt JSON');
+    });
+    $('downloadReceiptBtn').addEventListener('click', () => {
+      if (!LAST_RECEIPT) return;
+      downloadFile('omniston-guard-receipt.json', JSON.stringify(LAST_RECEIPT, null, 2), 'application/json');
+    });
+    $('shareUrlBtn').addEventListener('click', async () => {
+      const u = new URL(window.location.href);
+      u.searchParams.set('offer', $('offerSelect').value);
+      u.searchParams.set('ask', $('askSelect').value);
+      u.searchParams.set('usd', $('tradeUsdInput').value);
+      u.searchParams.set('slip', $('slippageInput').value);
+      if ($('spreadOverrideInput').value.trim()) u.searchParams.set('spread', $('spreadOverrideInput').value.trim());
+      else u.searchParams.delete('spread');
+      u.searchParams.set('age', $('quoteAgeInput').value);
+      await navigator.clipboard.writeText(u.toString());
+      showToast('Copied shareable simulation URL');
+    });
+
+    $('exportJettonsCsv').addEventListener('click', () => downloadFile('ton-jetton-audits.csv', toCsv(getFilteredJettons()), 'text/csv'));
+    $('exportJettonsJson').addEventListener('click', () => downloadFile('ton-jetton-audits.json', JSON.stringify(getFilteredJettons(), null, 2), 'application/json'));
+    $('exportPoolsCsv').addEventListener('click', () => downloadFile('stonfi-pools.csv', toCsv(getFilteredPools()), 'text/csv'));
+    $('exportPoolsJson').addEventListener('click', () => downloadFile('stonfi-pools.json', JSON.stringify(getFilteredPools(), null, 2), 'application/json'));
+
+    async function init() {
+      const res = await fetch('./data/snapshot.json', { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to load snapshot.json: HTTP ' + res.status);
+      SNAPSHOT = await res.json();
+      renderKpis(SNAPSHOT);
+      populateSelectors(SNAPSHOT);
+      renderJettonTable();
+      renderPoolTable();
+      await runSimulation();
+    }
+
+    init().catch((err) => {
+      $('freshnessPill').textContent = 'Snapshot load error: ' + err.message;
+    });
+  </script>
+</body>
+</html>
